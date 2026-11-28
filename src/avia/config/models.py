@@ -9,7 +9,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 Positive = Annotated[float, Field(gt=0)]
 NonNegative = Annotated[float, Field(ge=0)]
@@ -112,6 +112,19 @@ class FoamSettings(Strict):
     """Модуль пружності XPS, МПа (довідково; уточнюється тестом балки разом з міцністю)."""
     shear_modulus: Positive
     """Модуль зсуву XPS, МПа."""
+
+
+class FreeFlightSettings(Strict):
+    """Модель без керування (``layout.control: none``)."""
+
+    fit_nose: bool = True
+    """Підбирати довжину носа (вузли ``fuselage.side``/``plan`` з x < 0 масштабуються)."""
+    nose_length: Range = Range(min=60)
+    """Межі довжини носа від ПК крила, мм; без max — ``max_nose_to_tail`` × X стабілізатора."""
+    max_nose_to_tail: Annotated[float, Field(gt=0)] = 0.75
+    """Найдовший ніс як частка відстані від ПК крила до ПК стабілізатора."""
+    trim_ballast: Annotated[float, Field(ge=0)] = 2.0
+    """Баласт, що лишається для балансування в полі (можна додати й зняти), г."""
 
 
 class TapeSettings(Strict):
@@ -224,6 +237,7 @@ class Settings(Strict):
     servo: ServoSettings
     foam: FoamSettings
     tape: TapeSettings
+    free_flight: FreeFlightSettings = FreeFlightSettings()
     build: BuildSettings
     structure: StructureSettings
     sizing: SizingSettings
@@ -376,6 +390,13 @@ class MotorPosition(StrEnum):
     pusher = "pusher"
 
 
+class ControlMode(StrEnum):
+    rc = "rc"
+    """Радіокерування: серво, приймач, акумулятор, рулі, тяги."""
+    none = "none"
+    """Вільний політ: без керування; модель збалансована й стійка сама."""
+
+
 class WingPosition(StrEnum):
     high = "high"
     mid = "mid"
@@ -394,6 +415,7 @@ class Layout(Strict):
     motor: MotorPosition
     wing_position: WingPosition
     tail: TailType
+    control: ControlMode = ControlMode.rc
 
 
 class LaserBed(Strict):
@@ -576,7 +598,8 @@ class TailMaterials(Strict):
     """Матеріал вирізного кабанчика; або ``components.horn`` — покупний."""
     servo_mount: str | None = None
     """Матеріал вирізної рамки серво; або ``components.servo_tray`` — покупна."""
-    pushrod: str
+    pushrod: str | None = None
+    """Тяги; обов'язкові для ``layout.control: rc``."""
 
 
 class Tail(Strict):
@@ -586,9 +609,10 @@ class Tail(Strict):
 
 
 class ComponentRefs(Strict):
-    servos: Annotated[list[str], Field(min_length=1)]
-    receiver: str
-    battery: str
+    servos: list[str] = []
+    """Обов'язкові (≥ 1) для ``layout.control: rc``."""
+    receiver: str | None = None
+    battery: str | None = None
     horn: str | None = None
     """Покупний кабанчик (замість ``tail.materials.horn``)."""
     servo_tray: str | None = None
@@ -622,8 +646,18 @@ class ProjectSpec(Strict):
     wing: Wing
     fuselage: Fuselage
     tail: Tail
-    components: ComponentRefs
+    components: ComponentRefs = ComponentRefs()
     assembly: AssemblyOrder = AssemblyOrder()
+    _control_notes: tuple[str, ...] = PrivateAttr(default=())
+
+    @property
+    def free_flight(self) -> bool:
+        return self.layout.control is ControlMode.none
+
+    @property
+    def control_notes(self) -> tuple[str, ...]:
+        """Попередження про вказані, але проігноровані елементи керування."""
+        return self._control_notes
 
     @model_validator(mode="after")
     def _mvp_scope(self) -> ProjectSpec:
@@ -643,20 +677,59 @@ class ProjectSpec(Strict):
         return self
 
     @model_validator(mode="after")
-    def _made_or_bought(self) -> ProjectSpec:
+    def _control(self) -> ProjectSpec:
+        c, tm = self.components, self.tail.materials
+        if self.free_flight:
+            given = [
+                key
+                for key, val in (
+                    ("components.servos", c.servos),
+                    ("components.receiver", c.receiver),
+                    ("components.battery", c.battery),
+                    ("components.horn", c.horn),
+                    ("components.servo_tray", c.servo_tray),
+                    ("tail.materials.horn", tm.horn),
+                    ("tail.materials.servo_mount", tm.servo_mount),
+                    ("tail.materials.pushrod", tm.pushrod),
+                )
+                if val
+            ]
+            if given:
+                # прибрати, щоб решта програми їх не бачила
+                object.__setattr__(self, "components", ComponentRefs())
+                object.__setattr__(
+                    self,
+                    "tail",
+                    self.tail.model_copy(
+                        update={
+                            "materials": tm.model_copy(
+                                update={"horn": None, "servo_mount": None, "pushrod": None}
+                            )
+                        }
+                    ),
+                )
+                self._control_notes = ("layout.control: none — ігнорується: " + ", ".join(given),)
+            return self
+
+        missing = [
+            key
+            for key, val in (
+                ("components.servos", c.servos),
+                ("components.receiver", c.receiver),
+                ("components.battery", c.battery),
+                ("tail.materials.pushrod", tm.pushrod),
+            )
+            if not val
+        ]
+        if missing:
+            raise ValueError(
+                "для layout.control: rc потрібні: "
+                + ", ".join(missing)
+                + " (або layout.control: none — модель без керування)"
+            )
         pairs = (
-            (
-                "tail.materials.horn",
-                self.tail.materials.horn,
-                "components.horn",
-                self.components.horn,
-            ),
-            (
-                "tail.materials.servo_mount",
-                self.tail.materials.servo_mount,
-                "components.servo_tray",
-                self.components.servo_tray,
-            ),
+            ("tail.materials.horn", tm.horn, "components.horn", c.horn),
+            ("tail.materials.servo_mount", tm.servo_mount, "components.servo_tray", c.servo_tray),
         )
         for made_key, made, bought_key, bought in pairs:
             if (made is None) == (bought is None):

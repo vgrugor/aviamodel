@@ -22,6 +22,7 @@ from ..config.models import ProjectSpec, Range
 from ..mass import BalanceResult, balance, total
 from ..structure import SparCheck, check_spar, propose_caps
 from .assembly import Assembly, SectionCache, aircraft_aero, assemble, fuselage_np_shift, lift_shape
+from .nose import NoseFit, fit_nose, make_ballast_probe
 
 G = 9.80665
 
@@ -88,6 +89,8 @@ class SizingResult:
     iterations: tuple[Iteration, ...]
     suggestions: tuple[str, ...]
     warnings: tuple[str, ...] = field(default=())
+    nose: NoseFit | None = None
+    """Вільний політ: підібрана довжина носа."""
 
     @property
     def ok(self) -> bool:
@@ -347,6 +350,7 @@ def correct(
     if not changes:
         return None, changes, suggestions
     new_spec = ProjectSpec.model_validate(spec)
+    new_spec._control_notes = project.spec.control_notes
     return replace(project, spec=new_spec), changes, suggestions
 
 
@@ -356,7 +360,11 @@ def run_sizing(project: Project, library: AirfoilLibrary) -> SizingResult:
     log: list[Iteration] = []
     changes: list[Change] = []
     suggestions: list[str] = []
+    nose = None
     for round_no in range(project.settings.sizing.max_corrections + 1):
+        if project.spec.free_flight and project.settings.free_flight.fit_nose:
+            # ніс — перед кожним раундом: корекції оперення зсувають ЦТ
+            project, nose = fit_nose(project, make_ballast_probe(library, sections, converge))
         st = converge(project, library, sections, round_no, log)
         crits = evaluate(project, st)
         if all(c.ok for c in crits):
@@ -372,8 +380,17 @@ def run_sizing(project: Project, library: AirfoilLibrary) -> SizingResult:
             SectionCache(project) if new_project.settings is not project.settings else sections
         )
     warnings = []
+    if nose is not None and nose.note:
+        warnings.append(nose.note)
     if not st.converged:
         warnings.append("ітерації маси/швидкості не зійшлися за max_iterations")
     return SizingResult(
-        project, st, tuple(crits), tuple(changes), tuple(log), tuple(suggestions), tuple(warnings)
+        project,
+        st,
+        tuple(crits),
+        tuple(changes),
+        tuple(log),
+        tuple(suggestions),
+        tuple(warnings),
+        nose,
     )

@@ -367,7 +367,7 @@ def _tail_bodies(asm: Assembly) -> list[Body]:
                 return np.column_stack([x, -tg.fin.thickness / 2 - v[:, 1], z])
 
             kind = "horn"
-        elif part.id == "F-SERVO":
+        elif part.id == "F-SERVO" and tg.servo_tray_x is not None:
             x0 = tg.servo_tray_x[0]
             cx = 0.5 * sum(tg.servo_tray_x)
             z_tray = 0.5 * (float(fg.bottom(cx)) + float(fg.top_edge(cx)))

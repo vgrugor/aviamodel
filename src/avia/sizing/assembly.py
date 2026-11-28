@@ -74,7 +74,9 @@ def assemble(
     built = build_rib_parts(project, wing)
     # кількість 0 — деталь не вміщується (foam_wrap): прибрати, а попередження зберегти
     ribs = [r for r in built if r.quantity > 0]
-    notes = tuple(w for r in built if r.quantity == 0 for w in r.warnings)
+    notes = project.spec.control_notes + tuple(
+        w for r in built if r.quantity == 0 for w in r.warnings
+    )
     sheeting = build_sheeting_parts(project, wing)
     if wing.construction is WingConstruction.foam_wrap:
         from ..parts2d.spar_web import build_spar_web_parts
@@ -169,7 +171,7 @@ def aircraft_aero(
     mac = 2 / 3 * f.root_chord * (1 + lam + lam**2) / (1 + lam)
     z_mac = f.span / 3 * (1 + 2 * lam) / (1 + lam)
     x_ac = f.x_le + z_mac * math.tan(math.radians(f.sweep_deg)) + 0.25 * mac
-    area = asm.tail.fin.fixed.area + asm.tail.fin.moving.area
+    area = asm.tail.fin.outline.area
     return AircraftAero(wing, htail, Fin(area, x_ac), x_cg, mass)
 
 

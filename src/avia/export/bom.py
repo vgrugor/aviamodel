@@ -92,12 +92,18 @@ def write_bom(path: Path, project: Project, sheets: list[Sheet], items: list[Cut
             w.writerow(
                 ["заготовки", mid, m.name or mid, len(bars), f"{getattr(m, 'length', 0):g}", ""]
             )
+        refs = project.spec.components
         comps = Counter(
-            [
-                *project.spec.components.servos,
-                project.spec.components.receiver,
-                project.spec.components.battery,
-            ]
+            c
+            for c in (
+                *refs.servos,
+                refs.receiver,
+                refs.battery,
+                refs.horn,
+                refs.horn,
+                refs.servo_tray,
+            )
+            if c
         )
         for cid, n in sorted(comps.items()):
             c = project.components[cid]

@@ -258,8 +258,10 @@ def _check_references(
         (f"components.servos[{i}]", s, ComponentKind.servo)
         for i, s in enumerate(spec.components.servos)
     ]
-    refs.append(("components.receiver", spec.components.receiver, ComponentKind.receiver))
-    refs.append(("components.battery", spec.components.battery, ComponentKind.battery))
+    if spec.components.receiver:
+        refs.append(("components.receiver", spec.components.receiver, ComponentKind.receiver))
+    if spec.components.battery:
+        refs.append(("components.battery", spec.components.battery, ComponentKind.battery))
     if spec.components.horn:
         refs.append(("components.horn", spec.components.horn, ComponentKind.horn))
     if spec.components.servo_tray:

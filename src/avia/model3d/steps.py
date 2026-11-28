@@ -35,15 +35,32 @@ FOAM_STEPS: list[tuple[int, str, tuple[str, ...]]] = [
 ]
 
 
-def _table(construction: WingConstruction) -> list[tuple[int, str, tuple[str, ...]]]:
-    return FOAM_STEPS if construction is WingConstruction.foam_wrap else STEPS
+CONTROL_PATTERNS = ("T-ELEV*", "T-RUDDER*", "T-HORN*", "F-SERVO*", "P-*")
+"""Деталі керування — у вільнолітаючої моделі їх немає."""
+FREE_TITLES = {"Днище, рамка серво": "Днище"}
+
+
+def _table(
+    construction: WingConstruction, free_flight: bool = False
+) -> list[tuple[int, str, tuple[str, ...]]]:
+    table = FOAM_STEPS if construction is WingConstruction.foam_wrap else STEPS
+    if not free_flight:
+        return table
+    # без кроків рулів і тяг; нумерація суцільна
+    out = []
+    for _, title, pats in table:
+        kept = tuple(p for p in pats if p not in CONTROL_PATTERNS)
+        if kept:
+            out.append((len(out) + 1, FREE_TITLES.get(title, title), kept))
+    return out
 
 
 def step_titles(
     overrides: dict[int, str] | None = None,
     construction: WingConstruction = WingConstruction.built_up,
+    free_flight: bool = False,
 ) -> dict[int, str]:
-    titles = {n: t for n, t, _ in _table(construction)}
+    titles = {n: t for n, t, _ in _table(construction, free_flight)}
     titles.update(overrides or {})
     return titles
 
@@ -52,9 +69,10 @@ def assign_steps(
     bodies: list[Body],
     overrides: list[tuple[str, int]] | None = None,
     construction: WingConstruction = WingConstruction.built_up,
+    free_flight: bool = False,
 ) -> dict[str, int]:
     """Крок збирання для кожного тіла: перевизначення з project.yaml мають пріоритет."""
-    table = _table(construction)
+    table = _table(construction, free_flight)
     out = {}
     for b in bodies:
         step = None

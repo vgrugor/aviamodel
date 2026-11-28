@@ -274,7 +274,7 @@ def tail_items(
             pos = (tg.stab.hinge_x, tg.stab.horn_at, tg.stab_z_bottom - tg.stab.horn_arm / 2)
         elif part.id == "T-HORN-R":
             pos = (tg.fin.hinge_x, -tg.fin.horn_arm / 2, stab_top + tg.fin.horn_at)
-        elif part.id == "F-SERVO":
+        elif part.id == "F-SERVO" and tg.servo_tray_x is not None:
             x = 0.5 * sum(tg.servo_tray_x)
             pos = (x, 0.0, 0.5 * (float(fg.bottom(x)) + float(fg.top_edge(x))))
         else:
@@ -311,7 +311,7 @@ def component_items(project: Project, fg: FuselageGeometry, tg: TailGeometry) ->
     def z_mid(x: float) -> float:
         return 0.5 * (float(fg.bottom(x)) + fg.bottom_t + float(fg.top_edge(x)))
 
-    xs = 0.5 * sum(tg.servo_tray_x)
+    xs = 0.5 * sum(tg.servo_tray_x) if tg.servo_tray_x is not None else 0.0
     for i, sid in enumerate(spec.components.servos):
         items.append(
             MassItem(f"C-SERVO{i + 1}", "components", comps[sid].mass, (xs, 0.0, z_mid(xs)))
@@ -345,7 +345,10 @@ def component_items(project: Project, fg: FuselageGeometry, tg: TailGeometry) ->
         items.append(MassItem("C-SERVO-TRAY", "components", tray.mass, (xs, 0.0, z_mid(xs))))
     zones = {z.kind: z for z in fg.zones}
     for key, zone in (("receiver", "receiver"), ("battery", "battery")):
-        c = comps[getattr(spec.components, key)]
+        cid = getattr(spec.components, key)
+        if cid is None or zone not in zones:
+            continue  # вільний політ — без приймача й акумулятора
+        c = comps[cid]
         z = zones[zone]
         length = c.size.x if c.size else 0.0
         x = 0.5 * (z.x0 + z.x1)
@@ -405,10 +408,10 @@ def covering_and_glue(
         )
     )
 
-    stab = tg.stab.fixed.area + tg.stab.moving.area
-    fin = tg.fin.fixed.area + tg.fin.moving.area
-    cs = 0.5 * (tg.stab.fixed.centroid.x + tg.stab.moving.centroid.x)
-    cf = tg.fin.fixed.centroid
+    stab = tg.stab.outline.area
+    fin = tg.fin.outline.area
+    cs = tg.stab.outline.centroid.x
+    cf = tg.fin.outline.centroid
     items.append(
         MassItem("COVER-STAB", "covering", 2 * stab * g_per_mm2, (cs, 0.0, tg.stab_z_bottom))
     )

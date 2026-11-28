@@ -1,0 +1,22 @@
+# XPS-підкладка: зважте лист і виміряйте товщину штангенциркулем.
+# density = маса_г / (1000 × 500 × товщина_мм) × 1 000 000 (кг/м³).
+# kerf і fit_clearance уточніть гребінкою (avia comb) — особливо для «замка».
+materials:
+  - id: xps-3
+    name: "XPS підкладка 3 мм"
+    kind: foam
+    density: 30
+    stock: sheet
+    thickness: {nominal: 3.0, measured: 3.0}
+    size: {length: 1000, width: 500}
+    grain: none
+    laser: {kerf: 0.2, fit_clearance: 0.0}
+  - id: xps-4.5
+    name: "XPS підкладка 4.5 мм"
+    kind: foam
+    density: 30
+    stock: sheet
+    thickness: {nominal: 4.5, measured: 4.5}
+    size: {length: 1000, width: 500}
+    grain: none
+    laser: {kerf: 0.2, fit_clearance: 0.0}

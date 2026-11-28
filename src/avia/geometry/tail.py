@@ -102,6 +102,16 @@ class ControlSurfaceGeom:
     horn_throw: float | None = None
     """Покупний кабанчик: кут руля, який дає вибраний отвір, градуси."""
 
+    @property
+    def controlled(self) -> bool:
+        """Чи є руль (вільний політ — суцільна поверхня, ``moving`` порожній)."""
+        return not self.moving.is_empty
+
+    @property
+    def outline(self) -> Polygon:
+        """Уся поверхня: нерухома частина й руль."""
+        return self.fixed if self.moving.is_empty else self.fixed.union(self.moving)
+
 
 def fit_horn_base(cs: ControlSurfaceGeom, gap: float, wanted: float, min_web: float) -> float:
     """Найдовша основа кабанчика, що вміщується в руль біля кабанчика: від зазору й скосу
@@ -137,10 +147,15 @@ class TailGeometry:
     """Діапазон x шипа кіля (і паза в стабілізаторі)."""
     stab_z_bottom: float
     """Z низу стабілізатора в системі моделі на шарнірі руля висоти."""
-    servo_tray_x: tuple[float, float]
+    servo_tray_x: tuple[float, float] | None
+    """Межі рамки серво по x; ``None`` — без керування."""
     servo_tray_width: float
     pushrods: tuple[Pushrod, ...]
     warnings: tuple[str, ...] = ()
+
+    @property
+    def controlled(self) -> bool:
+        return self.stab.controlled
 
 
 def _sheet(project: Project, mid: str) -> SheetMaterial:
@@ -210,8 +225,60 @@ def _split(
     return geom, warnings
 
 
+def _solid(
+    project: Project, name: str, s: Surface, material: SheetMaterial, mirrored: bool
+) -> tuple[ControlSurfaceGeom, list[str]]:
+    """Суцільна поверхня без руля (вільний політ): ``moving`` порожній, «шарнір» — на ЗК."""
+    outline = _trapezoid(s, mirrored)
+    area = outline.area / 1e4
+    t = material.thickness.measured
+    rec = next(r.thickness for r in project.settings.tail.thickness_by_area if area <= r.max_area)
+    warnings = []
+    if t < rec - 1e-9:
+        warnings.append(
+            f"{name}: площа {area:.1f} дм² — рекомендовано лист ≥ {rec:g} мм, вибрано {t:g} мм"
+        )
+    te = outline.bounds[2]
+    geom = ControlSurfaceGeom(
+        name, material.id, t, outline, Polygon(), te, (0.0, 0.0), 0.0, 0.0, area, 0.0, 0.0
+    )
+    return geom, warnings
+
+
+def _build_solid_tail(project: Project, fg: FuselageGeometry) -> TailGeometry:
+    """Оперення вільнолітаючої моделі: суцільні стабілізатор і кіль, без серво й тяг."""
+    spec = project.spec
+    tm = spec.tail.materials
+    mw = project.settings.parts.min_web
+    stab, w1 = _solid(
+        project, "стабілізатор", spec.tail.stabilizer, _sheet(project, tm.stabilizer), True
+    )
+    fin, w2 = _solid(project, "кіль", spec.tail.fin, _sheet(project, tm.fin), False)
+    warnings = w1 + w2
+    # шип кіля в паз стабілізатора — уздовж спільної хорди
+    x0 = max(spec.tail.fin.x_le, spec.tail.stabilizer.x_le) + mw
+    x1 = min(spec.tail.fin.x_le + spec.tail.fin.root_chord, stab.hinge_x) - mw
+    if x1 - x0 < 10:
+        warnings.append("шип кіля коротший за 10 мм — кіль погано тримається на стабілізаторі")
+    z0 = float(fg.top(fg.stab_x0))
+    # як у rc: Z низу стабілізатора на «шарнірі» (тут — на ЗК)
+    z_stab_bottom = z0 - (stab.hinge_x - fg.stab_x0) * math.tan(math.radians(fg.stab_incidence_deg))
+    return TailGeometry(
+        stab=stab,
+        fin=fin,
+        fin_tab=(x0, x1),
+        stab_z_bottom=z_stab_bottom,
+        servo_tray_x=None,
+        servo_tray_width=0.0,
+        pushrods=(),
+        warnings=tuple(warnings),
+    )
+
+
 def build_tail(project: Project, fg: FuselageGeometry) -> TailGeometry:
     spec = project.spec
+    if spec.free_flight:
+        return _build_solid_tail(project, fg)
     ts = project.settings.tail
     tm = spec.tail.materials
     warnings: list[str] = []

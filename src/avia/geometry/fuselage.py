@@ -153,6 +153,34 @@ def _arclength(x: Array, y: Array) -> Array:
     return x[0] + np.concatenate([[0.0], np.cumsum(seg)])
 
 
+def _rc_zones(
+    stations: list[tuple[FormerKind, float]],
+    xs: list[float],
+    x_servo: float,
+    chord: float,
+    former_t: float,
+    warnings: list[str],
+) -> tuple[Zone, ...]:
+    """Відсіки радіокерованої моделі: баласт, акумулятор, серво, приймач."""
+    # межа акумулятора й серво: шпангоут серво, а якщо ніс закороткий для нього —
+    # серво займають останні servo_bay_length мм перед крилом (але не далі шпангоута баласту)
+    has_servo_former = any(k is FormerKind.servo for k, _ in stations)
+    # без шпангоута серво акумулятор і серво ділять один відсік аж до ПК крила
+    battery_x1 = x_servo if has_servo_former else 0.0
+    servo_x0 = x_servo if has_servo_former else max(x_servo, xs[1] + former_t)
+    if not has_servo_former:
+        warnings.append(
+            "ніс закороткий для окремого шпангоута серво: серво й акумулятор в одному "
+            "відсіку перед крилом"
+        )
+    return (
+        Zone("ballast", xs[0] + former_t / 2, xs[1] - former_t / 2),
+        Zone("battery", xs[1] + former_t / 2, battery_x1 - former_t / 2),
+        Zone("servo", servo_x0 + former_t / 2, -former_t / 2),
+        Zone("receiver", former_t / 2, chord - former_t / 2),
+    )
+
+
 def build_fuselage(
     project: Project,
     root_airfoil: Airfoil,
@@ -203,7 +231,7 @@ def build_fuselage(
             f"стабілізатор (x={stab_x0:g}) починається за кінцем фюзеляжу (x={x_end:g})"
         )
         stab_x1 = stab_x0
-    elif x_end > hinge_x + 1e-9:
+    elif x_end > hinge_x + 1e-9 and not spec.free_flight:  # без руля фюзеляж може йти до ЗК
         warnings.append(
             f"фюзеляж (до x={x_end:g}) заходить під руль висоти (шарнір x={hinge_x:.0f}) — "
             "руль не відхилиться вниз; вкоротіть фюзеляж або посуньте стабілізатор"
@@ -234,7 +262,8 @@ def build_fuselage(
         (FormerKind.ballast, x_nose + fs.ballast_bay_length),
     ]
     x_servo = -fs.servo_bay_length
-    if x_servo > stations[-1][1] + 20:
+    free = spec.free_flight
+    if not free and x_servo > stations[-1][1] + 20:
         stations.append((FormerKind.servo, x_servo))
     stations += [(FormerKind.wing_le, 0.0), (FormerKind.wing_te, chord)]
     # останній шпангоут — де внутрішня ширина ще ≥ мінімуму
@@ -264,23 +293,11 @@ def build_fuselage(
         formers.append(Former(f"F-{i + 1:02d}", kind, xx, w_in, wall(xx), z_bot, z_top))
 
     xs = [st[1] for st in stations]
-    # межа акумулятора й серво: шпангоут серво, а якщо ніс закороткий для нього —
-    # серво займають останні servo_bay_length мм перед крилом (але не далі шпангоута баласту)
-    has_servo_former = any(k is FormerKind.servo for k, _ in stations)
-    # без шпангоута серво акумулятор і серво ділять один відсік аж до ПК крила
-    battery_x1 = x_servo if has_servo_former else 0.0
-    servo_x0 = x_servo if has_servo_former else max(x_servo, xs[1] + former_t)
-    if not has_servo_former:
-        warnings.append(
-            "ніс закороткий для окремого шпангоута серво: серво й акумулятор в одному "
-            "відсіку перед крилом"
-        )
-    zones = (
-        Zone("ballast", xs[0] + former_t / 2, xs[1] - former_t / 2),
-        Zone("battery", xs[1] + former_t / 2, battery_x1 - former_t / 2),
-        Zone("servo", servo_x0 + former_t / 2, -former_t / 2),
-        Zone("receiver", former_t / 2, chord - former_t / 2),
-    )
+    if free:
+        # вільний політ: лише баласт у носі; решта відсіків порожня
+        zones: tuple[Zone, ...] = (Zone("ballast", xs[0] + former_t / 2, xs[1] - former_t / 2),)
+    else:
+        zones = _rc_zones(stations, xs, x_servo, chord, former_t, warnings)
 
     dowels = []
     for xx in (-fs.dowel_offset, chord + fs.dowel_offset):

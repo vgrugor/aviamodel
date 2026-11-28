@@ -49,3 +49,43 @@ def test_foam800_passes_with_real_xfoil(foam_dir):
     page = html.unescape((foam_dir / "out" / "report.html").read_text(encoding="utf-8"))
     assert "✅ Модель проходить усі критерії" in page
     assert "колізій немає" in page
+
+
+FREE800 = Path(__file__).parent.parent / "examples" / "free800"
+
+
+@pytest.fixture
+def free_dir(tmp_path: Path) -> Path:
+    dst = tmp_path / "free800"
+    shutil.copytree(FREE800, dst, ignore=shutil.ignore_patterns("out"))
+    return dst
+
+
+def test_free800_parts_and_report(free_dir, capsys):
+    """Герметично: без керування — лише деталі з XPS, картка «Вільний політ», баласт у носі."""
+    main(["design", str(free_dir / "project.yaml")])
+    out = free_dir / "out"
+    assert "ніс:" in capsys.readouterr().out
+    page = html.unescape((out / "report.html").read_text(encoding="utf-8"))
+    assert "Вільний політ (без керування)" in page
+    assert "Баласт" in page and "пластилін" in page
+    assert "Тяги:" not in page and "кабанчик" not in page.lower()
+
+    with (out / "bom.csv").open(encoding="utf-8") as f:
+        rows = list(csv.reader(f))
+    placed = {r[1] for r in rows if r and r[0] == "деталі"}
+    assert {"T-STAB", "T-FIN", "W1-SKIN-R", "F-SIDE.1", "F-SIDE.1-L"} <= placed
+    assert not any(p.startswith(("T-ELEV", "T-RUDDER", "T-HORN", "F-SERVO")) for p in placed)
+    assert not [r for r in rows if r and r[0] in ("компоненти", "заготовки")]
+
+
+@pytest.mark.xfoil
+def test_free800_passes_with_real_xfoil(free_dir):
+    try:
+        find_xfoil()
+    except XfoilNotFound:
+        pytest.skip("XFOIL не встановлено")
+    assert main(["design", str(free_dir / "project.yaml")]) == 0
+    page = html.unescape((free_dir / "out" / "report.html").read_text(encoding="utf-8"))
+    assert "✅ Модель проходить усі критерії" in page
+    assert "колізій немає" in page

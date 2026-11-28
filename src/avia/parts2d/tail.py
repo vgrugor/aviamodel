@@ -61,6 +61,11 @@ def build_tail_parts(project: Project, tg: TailGeometry) -> list[Part2D]:
         fixed = cs.fixed
         if extra_fixed is not None:
             fixed = extra_fixed(fixed)
+        if not cs.controlled:
+            # вільний політ: суцільна поверхня без міток петель і скосу
+            label = fit_label(fixed_id, fixed, th, prefer="center")
+            parts.append(Part2D(fixed_id, m.id, fixed, label, grain))
+            return
         warnings = []
         moving = cs.moving
         slot = box(0, 0, 0, 0)
@@ -123,10 +128,10 @@ def build_tail_parts(project: Project, tg: TailGeometry) -> list[Part2D]:
         lambda p: unary_union([p, box(x0, -stab_t, x1, 0.01)]),
     )
 
-    if horn_m is not None:
+    if horn_m is not None and tg.controlled:
         for cs, pid in ((tg.stab, "T-HORN-E"), (tg.fin, "T-HORN-R")):
             parts.append(_horn(project, cs, pid, horn_m))
-    if tm.servo_mount:
+    if tm.servo_mount and tg.controlled:
         parts.append(_servo_tray(project, tg))
     return parts
 
@@ -170,6 +175,7 @@ def _servo_tray(project: Project, tg: TailGeometry) -> Part2D:
     m = _sheet(project, spec.tail.materials.servo_mount)
     mw = project.settings.parts.min_web
     cl = project.settings.servo.cutout_clearance
+    assert tg.servo_tray_x is not None
     x0, x1 = tg.servo_tray_x
     w = tg.servo_tray_width
     plate = box(0.0, -w / 2, x1 - x0, w / 2)

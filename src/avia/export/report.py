@@ -15,6 +15,7 @@ from pathlib import Path
 from ..calibration import CalibrationReport
 from ..export.bom import CutItem
 from ..mass import by_group
+from ..mass.balance import LEAD_G_PER_MM3, PLASTICINE_G_PER_MM3
 from ..model3d import Collision
 from ..nesting.layout import Sheet
 from ..sizing import SizingResult
@@ -41,6 +42,42 @@ class ReportData:
     warnings: list[str]
     n_split: int
     calibration: CalibrationReport | None = None
+
+
+def _free_flight_card(r: SizingResult) -> str:
+    """Картка «Вільний політ»: ніс, баласт і налаштування в полі."""
+    bal = r.state.balance
+    lines = []
+    if r.nose is not None:
+        lines.append(
+            f"Ніс підібрано: <b>{r.nose.length:.0f} мм</b> від ПК крила "
+            f"(у project.yaml {r.nose.original:.0f} мм)."
+        )
+    if bal.ballast:
+        lead = bal.ballast / (LEAD_G_PER_MM3 * 1e3)
+        clay = bal.ballast / (PLASTICINE_G_PER_MM3 * 1e3)
+        lines.append(
+            f"Баласт <b>{bal.ballast:.1f} г</b> у носовому відсіку: свинець ≈ {lead:.1f} см³ "
+            f"або пластилін ≈ {clay:.0f} см³. Закріпіть, щоб не зсувався при посадці."
+        )
+    steps = [
+        f"Доважте баласт так, щоб модель висіла горизонтально на пальцях у мітці ЦТ "
+        f"(<b>{bal.cg[0]:.0f} мм</b> від ПК кореня). Розрахунок лишає запас "
+        f"≈ {r.project.settings.free_flight.trim_ballast:g} г, щоб підігнати в обидва боки.",
+        "Пробні запуски над високою травою: плавно, рівно, носом трохи вниз, з невеликою швидкістю.",
+        "Пікірує круто — зніміть трохи баласту; «клює» й гойдається (кабрування, звалювання) — "
+        "додайте баласт по 0.5–1 г.",
+        "Коло: підігніть задню кромку кіля на 1–2 мм у бік повороту (теплом від долоні або "
+        "надрізом зі скотчем). Велике коло тримає модель поруч і не дає піти в спіраль.",
+        "Таймера немає — у сильний термік не запускайте: модель може відлетіти.",
+    ]
+    return (
+        '<div class="card"><b>Вільний політ (без керування)</b>'
+        + "".join(f"<p>{t}</p>" for t in lines)
+        + "<ol>"
+        + "".join(f"<li>{t}</li>" for t in steps)
+        + "</ol></div>"
+    )
 
 
 def e(v: object) -> str:
@@ -229,6 +266,9 @@ def write_report(out: Path, data: ReportData) -> Path:
         "модель на пальцях у цій точці має висіти горизонтально.</p>"
     )
 
+    if spec.free_flight:
+        add(_free_flight_card(r))
+
     # ---- маса
     add('<h2 id="mass">Маса</h2>')
     groups = by_group(list(bal.items))
@@ -394,7 +434,9 @@ def write_report(out: Path, data: ReportData) -> Path:
     )
     rods = ", ".join(f"{e(p.id)} {p.length:.0f} мм" for p in asm.tail.pushrods)
     tg = asm.tail
-    if tg.stab.horn_hole is not None:
+    if not tg.controlled:
+        horns = ""
+    elif tg.stab.horn_hole is not None:
         horns = (
             f"Покупні кабанчики: тягу руля висоти — в отвір <b>{tg.stab.horn_hole:g} мм</b> "
             f"(±{tg.stab.horn_throw:.0f}°, потрібно ±{tg.stab.throw_deg:g}°), руля напрямку — в отвір "
@@ -406,7 +448,8 @@ def write_report(out: Path, data: ReportData) -> Path:
             f"Плече кабанчика: руль висоти {tg.stab.horn_arm:.1f} мм, "
             f"руль напрямку {tg.fin.horn_arm:.1f} мм."
         )
-    add(f'<p class="sub">Тяги: {rods}. {horns}</p>')
+    if tg.controlled:
+        add(f'<p class="sub">Тяги: {rods}. {horns}</p>')
 
     # ---- виробництво
     add('<h2 id="production">Виробництво</h2>')

@@ -14,6 +14,18 @@ import numpy as np
 from ..geometry import FuselageGeometry
 from .model import MassItem, total
 
+LEAD_G_PER_MM3 = 11.3e-3
+PLASTICINE_G_PER_MM3 = 1.6e-3
+
+
+def bay_volume(fg: FuselageGeometry) -> float:
+    """Внутрішній об'єм відсіку баласту, мм³ (між бортами, днищем і палубою)."""
+    zb = next(z for z in fg.zones if z.kind == "ballast")
+    xs = np.linspace(zb.x0, zb.x1, 9)
+    w = np.array([float(fg.width(x)) - 2 * fg.wall(float(x)) for x in xs])
+    h = fg.top_edge(xs) - fg.bottom(xs) - fg.bottom_t - fg.deck_t
+    return float(np.mean(np.clip(w, 0, None) * np.clip(h, 0, None)) * (zb.x1 - zb.x0))
+
 
 @dataclass(frozen=True)
 class BalanceResult:
@@ -62,6 +74,12 @@ def balance(
             ballast = m * (cg[0] - target_x) / (target_x - xb)
             zc = 0.5 * (float(fg.bottom(xb)) + float(fg.top_edge(xb)))
             items.append(MassItem("BALLAST", "ballast", ballast, (xb, 0.0, zc)))
+            cap = bay_volume(fg) * LEAD_G_PER_MM3
+            if ballast > cap:
+                warnings.append(
+                    f"баласт {ballast:.0f} г не вміщується у відсік баласту навіть свинцем "
+                    f"(до {cap:.0f} г) — подовжте відсік (fuselage.ballast_bay_length) або ніс"
+                )
     elif cg[0] < target_x - tolerance:
         warnings.append(
             f"ЦТ ({cg[0]:.1f} мм) попереду цілі ({target_x:.1f} мм) навіть з рухомими "

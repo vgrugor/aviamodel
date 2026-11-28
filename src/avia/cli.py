@@ -109,6 +109,12 @@ def _design(args: argparse.Namespace) -> int:
     )
     for cid, x in st.balance.positions.items():
         print(f"    {cid}: x = {x:.0f} мм")
+    if result.nose is not None:
+        n = result.nose
+        print(
+            f"  ніс: {n.length:.0f} мм від ПК крила (у project.yaml {n.original:.0f}), "
+            f"баласт {st.balance.ballast:.1f} г у носовому відсіку"
+        )
     tg = asm.tail
     if tg.stab.horn_hole is not None:
         for cs, name in ((tg.stab, "руль висоти"), (tg.fin, "руль напрямку")):
@@ -169,10 +175,11 @@ def _design(args: argparse.Namespace) -> int:
         util = sum(s.used_area for s in own) / (n_phys * m.size.length * m.size.width)
         zones = f", {len(own)} заходів лазера" if len(own) != n_phys else ""
         print(f"    {mid}: {n_phys} лист(ів){zones}, використано {util:.0%} площі")
-    print(
-        "  рейки (cut-list → bom.csv): "
-        + ", ".join(f"{mid} ×{len(b)}" for mid, b in sorted(plan.items()))
-    )
+    if plan:
+        print(
+            "  рейки (cut-list → bom.csv): "
+            + ", ".join(f"{mid} ×{len(b)}" for mid, b in sorted(plan.items()))
+        )
     bodies = build_bodies(asm)
     unchecked: list[tuple[str, str]] = []
     collisions = find_collisions(bodies, failed=unchecked)
@@ -182,8 +189,10 @@ def _design(args: argparse.Namespace) -> int:
             + ", ".join(f"{a} × {b}" for a, b in unchecked[:5])
         )
     order = spec.assembly
-    steps = assign_steps(bodies, [(s.pattern, s.step) for s in order.steps], spec.wing.construction)
-    titles = step_titles(order.titles, spec.wing.construction)
+    steps = assign_steps(
+        bodies, [(s.pattern, s.step) for s in order.steps], spec.wing.construction, spec.free_flight
+    )
+    titles = step_titles(order.titles, spec.wing.construction, spec.free_flight)
     glb = write_model(out, result.project, bodies, steps, titles, collisions)
     viewer = write_viewer(out, glb, spec.name)
     print(f"  3D: {len(bodies)} тіл, {len(set(steps.values()))} кроків збирання → {glb}")
