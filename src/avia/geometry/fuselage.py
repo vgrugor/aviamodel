@@ -264,11 +264,21 @@ def build_fuselage(
         formers.append(Former(f"F-{i + 1:02d}", kind, xx, w_in, wall(xx), z_bot, z_top))
 
     xs = [st[1] for st in stations]
-    battery_x1 = x_servo if any(k is FormerKind.servo for k, _ in stations) else 0.0
+    # межа акумулятора й серво: шпангоут серво, а якщо ніс закороткий для нього —
+    # серво займають останні servo_bay_length мм перед крилом (але не далі шпангоута баласту)
+    has_servo_former = any(k is FormerKind.servo for k, _ in stations)
+    # без шпангоута серво акумулятор і серво ділять один відсік аж до ПК крила
+    battery_x1 = x_servo if has_servo_former else 0.0
+    servo_x0 = x_servo if has_servo_former else max(x_servo, xs[1] + former_t)
+    if not has_servo_former:
+        warnings.append(
+            "ніс закороткий для окремого шпангоута серво: серво й акумулятор в одному "
+            "відсіку перед крилом"
+        )
     zones = (
         Zone("ballast", xs[0] + former_t / 2, xs[1] - former_t / 2),
         Zone("battery", xs[1] + former_t / 2, battery_x1 - former_t / 2),
-        Zone("servo", battery_x1 + former_t / 2, -former_t / 2),
+        Zone("servo", servo_x0 + former_t / 2, -former_t / 2),
         Zone("receiver", former_t / 2, chord - former_t / 2),
     )
 

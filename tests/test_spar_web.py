@@ -70,12 +70,12 @@ def test_joints_away_from_skin_joints_and_ribs(webs):
 def test_interlock_slots_complement_ribs(webs):
     project, wing, parts = webs
     whole = unary_union([p.outline for p in parts])
-    for _st, y, lo, mid, hi in web_profile(project, wing):
+    for _st, y, lo, mid, hi, ylo, yhi, _en in web_profile(project, wing):
         if y > wing.half_span - 5:
             continue  # законцівка — край стінки
-        # на нервюрі: нижче середини — проріз (немає матеріалу), вище — стінка є
-        assert not whole.contains(Point(y, 0.5 * (lo + mid)))
-        assert whole.contains(Point(y, 0.5 * (mid + hi)))
+        # уздовж нервюри (на вусі вона нахилена): нижче середини — проріз, вище — стінка є
+        assert not whole.contains(Point(0.5 * (ylo + y), 0.5 * (lo + mid)))
+        assert whole.contains(Point(0.5 * (y + yhi), 0.5 * (mid + hi)))
 
 
 def test_break_slot_is_double_width(webs):
@@ -83,9 +83,10 @@ def test_break_slot_is_double_width(webs):
     whole = unary_union([p.outline for p in parts])
     t = project.materials["xps-4.5"].thickness.measured
     brk = next(row for row in web_profile(project, wing) if row[0].kind is StationKind.brk)
-    _, y, lo, mid, _ = brk
+    _, y, lo, mid, _, ylo, _, _ = brk
     z = 0.5 * (lo + mid)
-    assert not whole.contains(Point(y + 0.9 * t, z))  # подвійна нервюра: проріз ширший за t
+    yc = 0.5 * (ylo + y)
+    assert not whole.contains(Point(yc + 0.9 * t, z))  # подвійна нервюра: проріз ширший за t
     root = web_profile(project, wing)[0]
     assert whole.contains(Point(root[1] + 0.6 * t + 1, 0.5 * (root[2] + root[3])))
 

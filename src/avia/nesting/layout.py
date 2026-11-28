@@ -112,8 +112,14 @@ def nest(project: Project, parts: list[Part2D]) -> list[Sheet]:
                     f"{part.id}: {bw:.0f}×{bh:.0f} мм не вміщується в робочу зону "
                     f"{inner_w:.0f}×{inner_h:.0f} мм ({mid}) — спершу split_for_sheet"
                 )
-            for _ in range(part.quantity):
-                prepared[rid] = (base, bounds)
+            mirror = None
+            if part.mirrored_pair:
+                mirror = part.mirrored().transformed(rotate_deg=grain_rotation(part, m))
+                mb = mirror.cut_outline(m.laser.kerf).bounds
+                mirror = mirror.transformed(dx=bounds[0] - mb[0], dy=bounds[1] - mb[1])
+            for k in range(part.quantity):
+                use = mirror if (mirror is not None and k % 2 == 1) else base
+                prepared[rid] = (use, use.cut_outline(m.laser.kerf).bounds)
                 packer.add_rect(_ceil(bw), _ceil(bh), rid)
                 rid += 1
         packer.pack()

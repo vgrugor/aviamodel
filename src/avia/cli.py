@@ -174,10 +174,16 @@ def _design(args: argparse.Namespace) -> int:
         + ", ".join(f"{mid} ×{len(b)}" for mid, b in sorted(plan.items()))
     )
     bodies = build_bodies(asm)
-    collisions = find_collisions(bodies)
+    unchecked: list[tuple[str, str]] = []
+    collisions = find_collisions(bodies, failed=unchecked)
+    if unchecked:
+        warnings.append(
+            f"колізії не перевірено для {len(unchecked)} пар деталей (некоректна сітка): "
+            + ", ".join(f"{a} × {b}" for a, b in unchecked[:5])
+        )
     order = spec.assembly
-    steps = assign_steps(bodies, [(s.pattern, s.step) for s in order.steps])
-    titles = step_titles(order.titles)
+    steps = assign_steps(bodies, [(s.pattern, s.step) for s in order.steps], spec.wing.construction)
+    titles = step_titles(order.titles, spec.wing.construction)
     glb = write_model(out, result.project, bodies, steps, titles, collisions)
     viewer = write_viewer(out, glb, spec.name)
     print(f"  3D: {len(bodies)} тіл, {len(set(steps.values()))} кроків збирання → {glb}")

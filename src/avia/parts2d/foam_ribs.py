@@ -46,6 +46,15 @@ def front_cut(inner: BaseGeometry, chord: float, min_height: float) -> float:
     return 0.5 * chord
 
 
+def rear_cut(inner: BaseGeometry, chord: float, min_height: float, limit: float) -> float:
+    """Найбільше u ≤ limit, де висота внутрішнього контуру ≥ min_height (хвостик нервюри
+    перед місцем, де обшивки сходяться, тонший за мінімум — зрізається)."""
+    for u in np.linspace(limit, 0.3 * chord, 400):
+        if _height_at(inner, u) >= min_height:
+            return float(u)
+    return 0.3 * chord
+
+
 def web_slot_bounds(body: BaseGeometry, u: float) -> tuple[float, float, float]:
     """(низ, середина, верх) тіла нервюри на вертикалі u."""
     col = body.intersection(LineString([(u, -BIG), (u, BIG)]))
@@ -63,7 +72,8 @@ def foam_rib_body(
     base = Polygon(st.airfoil.loop() * c).buffer(0)
     inner = base.buffer(-skin, join_style="round", quad_segs=8)
     u0 = front_cut(inner, c, fs.rib_min_height)
-    body = inner.intersection(box(u0, -BIG, c - fs.te_glue_width, BIG))
+    u1 = rear_cut(inner, c, fs.rib_min_height, c - fs.te_glue_width)
+    body = inner.intersection(box(u0, -BIG, u1, BIG))
     body = affinity.rotate(body, -st.twist_deg, origin=(c, 0.0))
     body = affinity.scale(body, 1.0, st.v_scale, origin=(0.0, 0.0))
     return body, wing.spar_position * c

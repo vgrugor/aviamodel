@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fnmatch import fnmatch
 
+from ..config.models import WingConstruction
 from .bodies import Body
 
 STEPS: list[tuple[int, str, tuple[str, ...]]] = [
@@ -20,17 +21,40 @@ STEPS: list[tuple[int, str, tuple[str, ...]]] = [
     (11, "Тяги", ("P-*",)),
 ]
 
+# крило foam_wrap (ADR-0008): каркас «у замок» без стапеля, потім обгортальна обшивка;
+# фюзеляж і оперення — як у наборної моделі
+FOAM_STEPS: list[tuple[int, str, tuple[str, ...]]] = [
+    (1, "Нервюри й стінка лонжерона «у замок» (нервюра зламу — дві склеєні)", ("W-R*", "W-WEB*")),
+    (
+        2,
+        "Обгортальна обшивка: низ на нервюри, згин по носку, верх; верх сточити на клин і "
+        "склеїти з низом біля ЗК; стики на корені й зламі заклеїти скотчем",
+        ("W*-SKIN*",),
+    ),
+    *((n - 3, t, pats) for n, t, pats in STEPS if n >= 6),
+]
 
-def step_titles(overrides: dict[int, str] | None = None) -> dict[int, str]:
-    titles = {n: t for n, t, _ in STEPS}
+
+def _table(construction: WingConstruction) -> list[tuple[int, str, tuple[str, ...]]]:
+    return FOAM_STEPS if construction is WingConstruction.foam_wrap else STEPS
+
+
+def step_titles(
+    overrides: dict[int, str] | None = None,
+    construction: WingConstruction = WingConstruction.built_up,
+) -> dict[int, str]:
+    titles = {n: t for n, t, _ in _table(construction)}
     titles.update(overrides or {})
     return titles
 
 
 def assign_steps(
-    bodies: list[Body], overrides: list[tuple[str, int]] | None = None
+    bodies: list[Body],
+    overrides: list[tuple[str, int]] | None = None,
+    construction: WingConstruction = WingConstruction.built_up,
 ) -> dict[str, int]:
     """Крок збирання для кожного тіла: перевизначення з project.yaml мають пріоритет."""
+    table = _table(construction)
     out = {}
     for b in bodies:
         step = None
@@ -42,10 +66,10 @@ def assign_steps(
             step = next(
                 (
                     n
-                    for n, _, pats in STEPS
+                    for n, _, pats in table
                     if any(fnmatch(b.id, p) or fnmatch(b.part, p) for p in pats)
                 ),
-                max(n for n, _, _ in STEPS) + 1,
+                max(n for n, _, _ in table) + 1,
             )
         out[b.id] = step
     return out

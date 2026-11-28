@@ -38,7 +38,13 @@ def _boxes_overlap(a: np.ndarray, b: np.ndarray, pad: float) -> bool:
     return bool(np.all(a[0] - pad <= b[1]) and np.all(b[0] - pad <= a[1]))
 
 
-def find_collisions(bodies: list[Body], tolerance: float = DEPTH_TOLERANCE) -> list[Collision]:
+def find_collisions(
+    bodies: list[Body],
+    tolerance: float = DEPTH_TOLERANCE,
+    failed: list[tuple[str, str]] | None = None,
+) -> list[Collision]:
+    """Колізії понад допуск. Пари, для яких перетин не вдалося порахувати (некоректна
+    сітка), додаються в ``failed`` — їх не можна вважати перевіреними."""
     items = [b for b in bodies if b.collide]
     bounds = [b.mesh.bounds for b in items]
     out = []
@@ -50,7 +56,9 @@ def find_collisions(bodies: list[Body], tolerance: float = DEPTH_TOLERANCE) -> l
                 inter = trimesh.boolean.intersection(
                     [items[i].mesh, items[j].mesh], engine="manifold"
                 )
-            except Exception:  # noqa: BLE001 — некоректна сітка: пропускаємо пару
+            except Exception:  # noqa: BLE001 — некоректна сітка
+                if failed is not None:
+                    failed.append((items[i].id, items[j].id))
                 continue
             if inter.is_empty:
                 continue

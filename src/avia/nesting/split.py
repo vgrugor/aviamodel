@@ -155,6 +155,15 @@ def split_for_sheet(
         eng = tuple(st @ R.T for st in engrave)
         grain = part.grain_deg
         out.append(
-            Part2D(f"{part.id}.{n}", part.material, back, eng, grain, part.warnings, part.quantity)
+            Part2D(
+                f"{part.id}.{n}",
+                part.material,
+                back,
+                eng,
+                grain,
+                part.warnings,
+                part.quantity,
+                part.mirrored_pair,
+            )
         )
     return out

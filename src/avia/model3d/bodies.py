@@ -17,8 +17,8 @@ import trimesh
 from numpy.typing import NDArray
 from shapely.geometry import box
 
-from ..config.models import RodMaterial, SheetMaterial, StripMaterial
-from ..geometry import StripRole
+from ..config.models import RodMaterial, SheetMaterial, StripMaterial, WingConstruction
+from ..geometry import StationKind, StripRole
 from ..parts2d import Part2D
 from ..parts2d.sheeting import dbox_station_curves
 from ..sizing import Assembly
@@ -108,6 +108,8 @@ def _pair(body: Body, quantity: int) -> list[Body]:
 
 
 def _wing_bodies(asm: Assembly) -> list[Body]:
+    if asm.wing.construction is WingConstruction.foam_wrap:
+        return _foam_wing_bodies(asm)
     out: list[Body] = []
     w2m = _wing_to_model(asm)
     stations = {s.id: s for s in asm.wing.stations}
@@ -388,6 +390,158 @@ def _tail_bodies(asm: Assembly) -> list[Body]:
             radius=d / 2, segment=np.vstack([rod.start, rod.end]), sections=12
         )
         out.append(Body(rod.id, rod.id, "pushrod", "tail", rod.material, cyl, collide=False))
+    return out
+
+
+# ------------------------------------------------------------- крило foam_wrap
+
+
+def _cell_mesh(outer: list[Array], inner: list[Array]) -> trimesh.Trimesh:
+    """Замкнене тіло шару між зовнішніми й внутрішніми кривими на кількох станціях.
+
+    Параметричний простір (i — уздовж кривої, j — станція, w — зовні/всередині), грані
+    орієнтовані як у кубів; знак об'єму виправляє можливу інверсію."""
+    ns, n = len(outer), len(outer[0])
+    verts = np.vstack([*outer, *inner])
+
+    def v(i: int, j: int, w: int) -> int:
+        return w * ns * n + j * n + i
+
+    f = []
+    for j in range(ns - 1):
+        k = j + 1
+        for i in range(n - 1):
+            m = i + 1
+            f += [[v(i, j, 0), v(i, k, 0), v(m, k, 0)], [v(i, j, 0), v(m, k, 0), v(m, j, 0)]]
+            f += [[v(i, j, 1), v(m, k, 1), v(i, k, 1)], [v(i, j, 1), v(m, j, 1), v(m, k, 1)]]
+        for i, sgn in ((0, 1), (n - 1, -1)):  # торці вздовж ЗК низу й верху
+            q = [v(i, j, 0), v(i, k, 0), v(i, k, 1), v(i, j, 1)]
+            f += (
+                [[q[0], q[1], q[2]], [q[0], q[2], q[3]]]
+                if sgn > 0
+                else [[q[0], q[2], q[1]], [q[0], q[3], q[2]]]
+            )
+    for j, sgn in ((0, 1), (ns - 1, -1)):  # торці на кінцевих станціях
+        for i in range(n - 1):
+            m = i + 1
+            q = [v(i, j, 0), v(m, j, 0), v(m, j, 1), v(i, j, 1)]
+            f += (
+                [[q[0], q[1], q[2]], [q[0], q[2], q[3]]]
+                if sgn > 0
+                else [[q[0], q[2], q[1]], [q[0], q[3], q[2]]]
+            )
+    mesh = trimesh.Trimesh(verts, np.array(f), process=False)
+    # узгодити орієнтацію граней (торці) і напрям нормалей назовні
+    trimesh.repair.fix_winding(mesh)
+    if mesh.volume < 0:
+        mesh.invert()
+    return mesh
+
+
+def _wrap_inner(st, uw: Array, t: float) -> Array:  # noqa: ANN001 — RibStation
+    """Внутрішня поверхня обгортальної обшивки: на t всередину по нормалі, але не далі за
+    середину профілю (біля ЗК обшивки сходяться — і в моделі торкаються, а не перетинаються)."""
+    d = np.gradient(uw, axis=0)
+    d /= np.linalg.norm(d, axis=1)[:, None]
+    n_out = np.column_stack([-d[:, 1], d[:, 0]])  # обхід ЗК низ → носок → ЗК верх — за годинниковою
+    af, c = st.airfoil, st.chord
+    half = (
+        0.5
+        * (np.interp(uw[:, 0] / c, af.x, af.upper) - np.interp(uw[:, 0] / c, af.x, af.lower))
+        * c
+        * st.v_scale
+    )
+    # мінімум 0.05 мм: тіло нульової товщини біля ЗК — некоректна сітка для булевих операцій
+    depth = np.minimum(t, np.maximum(half - 0.01, 0.05))
+    return uw - n_out * depth[:, None]
+
+
+def _foam_wing_bodies(asm: Assembly) -> list[Body]:
+    from ..parts2d.wrap_skin import panel_stations, to_3d_physical, wrap_curve_2d
+
+    out: list[Body] = []
+    w2m = _wing_to_model(asm)
+    project, wing = asm.project, asm.wing
+    stations = {s.id: s for s in wing.stations}
+    for part in asm.ribs:
+        st = stations[part.id[:5]]
+        t = _thickness(asm, part)
+        if st.kind is StationKind.brk:
+            # подвійна нервюра зламу: дві склеєні нервюри, кожна в площині своєї панелі
+            # (між ними на зламі V — клин), а не одна товста в бісекторній площині
+            inner, outer = asm.wing.panels[st.panel - 1], asm.wing.panels[st.panel]
+            n_bis = inner.e_s + outer.e_s
+            n_bis /= np.linalg.norm(n_bis)
+            for pan, sgn, suffix in ((inner, -1.0, "a"), (outer, 1.0, "b")):
+
+                def mapping(v: Array, st=st, pan=pan, sgn=sgn, t=t) -> Array:  # noqa: ANN001
+                    w = v[:, 1:2] / st.v_scale  # профіль у площині панелі
+                    depth = v[:, 2:3] * (t + 1.0) / t - 1.0  # від −1 мм за площиною зламу до t
+                    return st.origin + v[:, :1] * _E_X + w * pan.e_n + sgn * depth * pan.e_s
+
+                mesh = _extrude(part, t, mapping)
+                # склеєні нервюри стикаються по площині зламу (бісекторній): нижче хорди
+                # вони інакше перекривалися б, вище — між ними клиноподібна щілина з клеєм
+                mesh = trimesh.boolean.intersection(
+                    [mesh, _halfspace(st.origin, sgn * n_bis)], engine="manifold"
+                )
+                mesh.apply_transform(w2m)
+                out += _pair(
+                    Body(part.id + suffix, part.id, "rib", "wing", part.material, mesh),
+                    part.quantity // 2,
+                )
+            continue
+        n = np.cross(_E_X, st.e_n)
+
+        def mapping(v: Array, st=st, n=n, t=t) -> Array:  # noqa: ANN001
+            return st.origin + v[:, :1] * _E_X + v[:, 1:2] * st.e_n + (v[:, 2:3] - t / 2) * n
+
+        mesh = _extrude(part, t, mapping)
+        mesh.apply_transform(w2m)
+        out += _pair(Body(part.id, part.id, "rib", "wing", part.material, mesh), part.quantity)
+
+    skin = project.materials[project.spec.wing.materials.skin]
+    assert isinstance(skin, SheetMaterial)
+    t = skin.thickness.measured
+    for p in wing.panels:
+        sts = panel_stations(wing, p.index)
+        outer, inner = [], []
+        for st in sts:
+            uw = wrap_curve_2d(st, te_trim=0.5)
+            outer.append(to_3d_physical(st, uw))
+            inner.append(to_3d_physical(st, _wrap_inner(st, uw, t)))
+        mesh = _cell_mesh(outer, inner)
+        mesh.apply_transform(w2m)
+        pid = f"W{p.index + 1}-SKIN"
+        right = Body(pid + "-R", pid + "-R", "sheeting", "wing", skin.id, mesh)
+        left_mesh = mesh.copy()
+        left_mesh.apply_transform(MIRROR)
+        out += [right, Body(pid + "-L", pid + "-L", "sheeting", "wing", skin.id, left_mesh)]
+
+    for part in asm.sheeting:
+        if not part.id.startswith("W-WEB"):
+            continue
+        t_web = _thickness(asm, part)
+
+        def x_spar(y: Array) -> Array:
+            ay = np.abs(y)
+            xs = np.empty_like(ay)
+            for pp in wing.panels:
+                msk = (ay >= pp.y0 - 1e-9) & (ay <= pp.y1 + 1e-9)
+                tt = (ay[msk] - pp.y0) / (pp.y1 - pp.y0)
+                xs[msk] = (
+                    (1 - tt) * pp.x_le0
+                    + tt * pp.x_le1
+                    + wing.spar_position * ((1 - tt) * pp.chord0 + tt * pp.chord1)
+                )
+            return xs
+
+        def mapping(v: Array, t_web=t_web) -> Array:  # noqa: ANN001
+            return np.column_stack([x_spar(v[:, 0]) - t_web / 2 + v[:, 2], v[:, 0], v[:, 1]])
+
+        mesh = _extrude(part, t_web, mapping, bent=True)
+        mesh.apply_transform(w2m)
+        out.append(Body(part.id, part.id, "web", "wing", part.material, mesh))
     return out
 
 

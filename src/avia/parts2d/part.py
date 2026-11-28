@@ -35,6 +35,9 @@ class Part2D:
     warnings: tuple[str, ...] = field(default=())
     quantity: int = 1
     """Скільки однакових деталей вирізати."""
+    mirrored_pair: bool = False
+    """Половину копій вирізати дзеркальними (ліва/права деталь зі скотчем з одного боку
+    листа: перевернути вирізану деталь не можна)."""
 
     def __post_init__(self) -> None:
         if not self.outline.is_valid or self.outline.is_empty:
@@ -60,7 +63,33 @@ class Part2D:
         engrave = tuple(p @ rot.T + [dx, dy] for p in self.engrave)
         grain = None if self.grain_deg is None else (self.grain_deg + rotate_deg) % 180
         return Part2D(
-            self.id, self.material, tf(self.outline), engrave, grain, self.warnings, self.quantity
+            self.id,
+            self.material,
+            tf(self.outline),
+            engrave,
+            grain,
+            self.warnings,
+            self.quantity,
+            self.mirrored_pair,
+        )
+
+    def mirrored(self) -> Part2D:
+        """Дзеркальна копія (x → −x) з новим написом ``…-L`` (дзеркальний текст не читається)."""
+        from .label import fit_label
+
+        poly = affinity.scale(self.outline, -1.0, 1.0, origin=(0, 0))
+        # гравіювання не дзеркалимо (текст читався б навпаки) — лише новий напис
+        lines: tuple = ()
+        label = fit_label(self.id + "-L", poly, 3.0)
+        grain = None if self.grain_deg is None else (-self.grain_deg) % 180
+        return Part2D(
+            self.id + "-L",
+            self.material,
+            poly,
+            (*lines, *label),
+            grain,
+            self.warnings,
+            self.quantity,
         )
 
 

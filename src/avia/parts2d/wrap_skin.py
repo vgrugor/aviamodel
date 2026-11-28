@@ -42,14 +42,33 @@ def _arc_resample(pts: np.ndarray, n: int) -> np.ndarray:
     return np.column_stack([np.interp(t, s, pts[:, k]) for k in range(pts.shape[1])])
 
 
+def wrap_curve_2d(st: RibStation, n_side: int = N_SIDE, te_trim: float = 0.0) -> np.ndarray:
+    """Контур станції у фізичних координатах площини нервюри (u, w): ЗК низу → носок →
+    ЗК верху (2·n_side − 1 точок, рівномірно за дугою окремо на низу й верху).
+
+    ``te_trim`` — обрізати контур на стільки мм від ЗК (для 3D-тіла: у профілів із
+    замкненою ЗК кінці низу й верху збігаються, і сітка тіла стає некоректною)."""
+    af, c = st.airfoil, st.chord
+    keep = af.x * c <= c - te_trim + 1e-12
+    x_end = (c - te_trim) / c
+    lo_y = np.append(af.lower[keep], np.interp(x_end, af.x, af.lower))
+    up_y = np.append(af.upper[keep], np.interp(x_end, af.x, af.upper))
+    xs = np.append(af.x[keep], x_end)
+    lower = np.column_stack([xs[::-1] * c, lo_y[::-1] * c * st.v_scale])  # ЗК → ПК
+    upper = np.column_stack([xs * c, up_y * c * st.v_scale])  # ПК → ЗК
+    lo = _arc_resample(lower, n_side)
+    up = _arc_resample(upper, n_side)
+    return np.vstack([lo, up[1:]])
+
+
+def to_3d_physical(st: RibStation, uw: np.ndarray) -> np.ndarray:
+    """Фізичні (u, w) площини нервюри → простір крила."""
+    return st.origin + uw[:, :1] * np.array([1.0, 0.0, 0.0]) + uw[:, 1:2] * st.e_n
+
+
 def wrap_curve(st: RibStation, n_side: int = N_SIDE) -> np.ndarray:
     """3D-контур станції: ЗК низу → носок → ЗК верху (2·n_side − 1 точок)."""
-    af, c = st.airfoil, st.chord
-    lower = np.column_stack([af.x[::-1] * c, af.lower[::-1] * c])  # ЗК → ПК
-    upper = np.column_stack([af.x * c, af.upper * c])  # ПК → ЗК
-    lo3 = _arc_resample(st.to_3d(lower), n_side)
-    up3 = _arc_resample(st.to_3d(upper), n_side)
-    return np.vstack([lo3, up3[1:]])
+    return to_3d_physical(st, wrap_curve_2d(st, n_side))
 
 
 def panel_stations(wing: WingGeometry, index: int) -> list[RibStation]:

@@ -17,7 +17,7 @@ from shapely.geometry import Point, Polygon, box
 from shapely.ops import unary_union
 
 from ..config import Project
-from ..config.models import SheetMaterial
+from ..config.models import MaterialKind, SheetMaterial
 from ..geometry.fuselage import FormerKind, FuselageGeometry
 from .label import fit_label
 from .part import Part2D
@@ -89,6 +89,8 @@ def build_fuselage_parts(project: Project, fg: FuselageGeometry) -> list[Part2D]
             fit_label("F-SIDE", side, text_h, prefer="back"),
             _grain(side_m, along_x=True),
             quantity=2,
+            # борти з піни обклеюються скотчем ззовні — ліва й права дзеркальні
+            mirrored_pair=side_m.kind is MaterialKind.foam,
         )
     )
 

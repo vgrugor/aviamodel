@@ -19,6 +19,8 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 from shapely.geometry import LineString, Polygon, box
 from shapely.ops import unary_union
@@ -47,7 +49,7 @@ def _sheet(project: Project, mid: str) -> SheetMaterial:
 def web_profile(
     project: Project, wing: WingGeometry
 ) -> list[tuple[RibStation, float, float, float, float]]:
-    """Для правої половини: (станція, Y, Z низу, Z середини, Z верху) на лінії стінки."""
+    """Для правої половини: рядки станцій на лінії стінки (див. коментар нижче)."""
     out = []
     for st in wing.stations:
         body, u = foam_rib_body(project, wing, st)
@@ -58,13 +60,30 @@ def web_profile(
             continue
         lo, mid, hi = web_slot_bounds(body, u)
         pts = st.origin + np.outer([u, u, u], [1.0, 0, 0]) + np.outer([lo, mid, hi], st.e_n)
-        out.append((st, float(pts[0][1]), float(pts[0][2]), float(pts[1][2]), float(pts[2][2])))
+        # (станція, Y середини, Z низу, Z середини, Z верху, Y низу, Y верху,
+        #  напрям нервюри в (Y, Z)); на вусі з V нервюра нахилена — Y низу й верху різні
+        out.append(
+            (
+                st,
+                float(pts[1][1]),
+                float(pts[0][2]),
+                float(pts[1][2]),
+                float(pts[2][2]),
+                float(pts[0][1]),
+                float(pts[2][1]),
+                (float(st.e_n[1]), float(st.e_n[2])),
+            )
+        )
     return out
 
 
 def _mirror(prof):  # noqa: ANN001, ANN202
     """Дзеркало правої половини (без кореня, який спільний)."""
-    left = [(st, -y, lo, mid, hi) for st, y, lo, mid, hi in reversed(prof) if y > 1e-9]
+    left = [
+        (st, -y, lo, mid, hi, -ylo, -yhi, (-en[0], en[1]))
+        for st, y, lo, mid, hi, ylo, yhi, en in reversed(prof)
+        if y > 1e-9
+    ]
     return left + prof
 
 
@@ -107,21 +126,42 @@ def build_spar_web_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
     web = _sheet(project, wm.spar_web)
     th = project.settings.parts.engrave_text_height
     prof = _mirror(web_profile(project, wing))
-    ys = np.array([y for _, y, *_ in prof])
+    ys = np.array([p[1] for p in prof])
     lo = np.array([p[2] for p in prof])
     mid = np.array([p[3] for p in prof])
     hi = np.array([p[4] for p in prof])
+    y_lo = np.array([p[5] for p in prof])
+    y_hi = np.array([p[6] for p in prof])
     outline = Polygon(
-        np.vstack([np.column_stack([ys, hi]), np.column_stack([ys[::-1], lo[::-1]])])
+        np.vstack([np.column_stack([y_hi, hi]), np.column_stack([y_lo[::-1], lo[::-1]])])
     ).buffer(0)
 
-    # «у замок»: прорізи знизу до середини на кожній нервюрі
+    # «у замок»: прорізи знизу до середини на кожній нервюрі, уздовж нервюри (на вусі з V
+    # нервюра нахилена на кут V — і проріз теж)
     slots = []
-    for st, y, z_lo, z_mid, _ in prof:
+    for st, y, z_lo, z_mid, _, ylo, _, en in prof:
         rib_m = _sheet(project, wm.heavy_rib if st.heavy else wm.rib)
         t = rib_m.thickness.measured * (2 if st.kind is StationKind.brk else 1)
         w = t + web.laser.fit_clearance
-        slots.append(box(y - w / 2, z_lo - 1.0, y + w / 2, z_mid))
+        if st.kind is StationKind.brk:
+            # дві нервюри зламу стоять у площинах своїх панелей: між ними клин, що на висоті
+            # прорізу h розходиться на 2·h·tan(ΔΓ/2) — проріз ширший на цю величину
+            half = math.acos(max(-1.0, min(1.0, 1.0 / st.v_scale)))
+            w += 2 * math.hypot(y - ylo, z_mid - z_lo + 1.0) * math.tan(half)
+        e = np.array(en) / np.hypot(*en)
+        perp = np.array([e[1], -e[0]])
+        p_lo = np.array([ylo, z_lo]) - e * 1.0
+        p_mid = np.array([y, z_mid])
+        slots.append(
+            Polygon(
+                [
+                    p_lo - perp * w / 2,
+                    p_lo + perp * w / 2,
+                    p_mid + perp * w / 2,
+                    p_mid - perp * w / 2,
+                ]
+            )
+        )
     outline = outline.difference(unary_union(slots))
 
     # частини
