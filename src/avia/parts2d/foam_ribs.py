@@ -118,7 +118,6 @@ def build_foam_rib_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
     skin = _sheet(project, wm.skin).thickness.measured
     min_h = project.settings.foam.rib_min_height
     out = []
-    meets: list[float] = []
     for st in wing.stations:
         mat = _sheet(project, wm.heavy_rib if st.heavy else wm.rib)
         body, u = foam_rib_body(project, wing, st)
@@ -166,11 +165,6 @@ def build_foam_rib_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
         if not label:
             warnings.append(f"{st.id}: напис не вміщується — не гравіюється")
         grain = None if mat.grain == "none" else 0.0
-        # де обшивки сходяться: товщина профілю < 2·обшивка — верхню треба сточувати
-        th_curve = st.airfoil.thickness() * st.chord
-        aft = st.airfoil.x[(th_curve < 2 * skin) & (st.airfoil.x > 0.3)]
-        if aft.size:
-            meets.append((1 - aft.min()) * st.chord)
         # тонкі носок і хвостик лишаються свідомо (rib_nose/tail_min_height) — перемички
         # там не перевіряємо
         mw = project.settings.parts.min_web
@@ -186,22 +180,4 @@ def build_foam_rib_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
         part = Part2D(st.id, mat.id, checked, label, grain, (), st.quantity)
         warnings += thin_web_warnings(part, mw)
         out.append(Part2D(st.id, mat.id, outline, label, grain, tuple(warnings), st.quantity))
-    glue = project.settings.foam.te_glue_width
-    if meets and max(meets) > glue + 1 and out:
-        # одне попередження на крило, на першій нервюрі
-        first = out[0]
-        note = (
-            f"обшивки сходяться за {min(meets):.0f}–{max(meets):.0f} мм до ЗК "
-            f"(зона склейки {glue:g} мм) — верхню обшивку доведеться сточувати "
-            "на довшій ділянці; товщий профіль це прибере"
-        )
-        out[0] = Part2D(
-            first.id,
-            first.material,
-            first.outline,
-            first.engrave,
-            first.grain_deg,
-            (*first.warnings, note),
-            first.quantity,
-        )
     return out

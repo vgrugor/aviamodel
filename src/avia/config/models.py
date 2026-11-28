@@ -101,7 +101,8 @@ class ServoSettings(Strict):
 
 class FoamSettings(Strict):
     te_glue_width: Positive
-    """Ширина склейки верху й низу обшивки біля ЗК, мм."""
+    """Найменша довжина скосу й склейки низу й верху обшивки біля ЗК, мм (зазвичай скіс
+    довший — від місця, де профіль тонший за дві обшивки)."""
     spar_position: Annotated[float, Field(gt=0.1, lt=0.6)]
     """Стінка лонжерона, частка хорди."""
     spar_joint_offset: Positive

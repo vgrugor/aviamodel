@@ -124,7 +124,6 @@ def test_thin_airfoil_drops_rib_with_warning(example_dir):
     project, wing, ribs = build(example_dir, "ag35")
     missing = [r for r in ribs if r.quantity == 0]
     assert missing and "не вміщується" in missing[0].warnings[0]
-    assert any("сходяться" in w for w in ribs[0].warnings)
 
 
 def test_built_up_unchanged(example_dir):

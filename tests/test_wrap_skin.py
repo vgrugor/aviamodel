@@ -63,28 +63,40 @@ def test_developed_width_is_outer_contour_length(skins):
     assert shell.area == pytest.approx(expected, rel=0.01)
 
 
-def test_fold_and_bevel_lines(skins):
+def test_fold_and_two_bevel_lines(skins):
+    """Згин по носку і дві лінії скосу — біля нижньої й верхньої ЗК, там, де профіль
+    тонший за дві обшивки (обидві частини сточуються, ЗК гостра)."""
+    from avia.parts2d.wrap_skin import bevel_lengths
+
     project, wing, parts = skins
     glue = project.settings.foam.te_glue_width
+    skin = project.materials["xps-3"].thickness.measured
     q = parts["W1-SKIN-R"]
-    fold, bevel = q.engrave[0], q.engrave[1]
+    fold, bev_a, bev_b = q.engrave[0], q.engrave[1], q.engrave[2]
     root = panel_stations(wing, 0)[0]
     curve = wrap_curve(root)
     lower_len = length(curve[:N_SIDE])
     total = length(curve)
-    # на кореневому краї розгортки: згин — на довжині нижньої поверхні, скіс — за glue до кінця
     _, miny, _, maxy = q.outline.bounds
-    span = maxy - miny
-    assert span == pytest.approx(total, rel=0.02)
-    # верхня ЗК — той край, біля якого лінія скосу; згин — за довжину нижньої поверхні
-    # від протилежного краю (розгортка може бути віддзеркалена, щоб показати внутрішній бік)
-    near_top = maxy - max(bevel[:, 1]) < min(bevel[:, 1]) - miny
-    if near_top:
-        assert maxy - max(bevel[:, 1]) == pytest.approx(glue, abs=1.5)
-        assert fold[0, 1] - miny == pytest.approx(lower_len, rel=0.03)  # кореневий кінець
-    else:
-        assert min(bevel[:, 1]) - miny == pytest.approx(glue, abs=1.5)
-        assert maxy - fold[0, 1] == pytest.approx(lower_len, rel=0.03)
+    assert maxy - miny == pytest.approx(total, rel=0.02)
+
+    lo, up = bevel_lengths(project, root)
+    # довжина скосу: до місця, де товщина профілю = 2 обшивки
+    th = root.airfoil.thickness() * root.chord
+    x_meet = root.airfoil.x[(th < 2 * skin) & (root.airfoil.x > 0.3)].min() * root.chord
+    assert up == pytest.approx(root.chord - x_meet, abs=1.5)
+    assert lo == pytest.approx(root.chord - x_meet, abs=1.5)
+    assert min(lo, up) >= glue
+
+    # обидві лінії — біля протилежних країв розгортки; згин — між ними
+    ys = sorted([bev_a[0, 1], bev_b[0, 1]])
+    assert ys[0] - miny == pytest.approx(min(lo, up), abs=1.5) or ys[0] - miny == pytest.approx(
+        max(lo, up), abs=1.5
+    )
+    assert maxy - ys[1] == pytest.approx(lo, abs=1.5) or maxy - ys[1] == pytest.approx(up, abs=1.5)
+    assert ys[0] < fold[0, 1] < ys[1]
+    dist_low_edge = min(fold[0, 1] - miny, maxy - fold[0, 1])
+    assert dist_low_edge == pytest.approx(min(lower_len, total - lower_len), rel=0.03)
 
 
 def test_built_up_keeps_dbox(example_dir):

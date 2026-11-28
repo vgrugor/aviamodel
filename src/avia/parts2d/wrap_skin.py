@@ -8,8 +8,9 @@
 
 Гравіювання (з внутрішнього боку — лист кладеться стороною зі скотчем донизу):
 - лінія згину по носку;
-- лінія початку скосу верхньої обшивки на відстані ``foam.te_glue_width`` від ЗК
-  (на цій ділянці верх сточується на клин і клеїться до низу).
+- дві лінії початку скосу — біля нижньої й верхньої ЗК: там, де профіль стає тоншим за
+  дві обшивки (але не ближче ``foam.te_glue_width`` до ЗК). На цій ділянці і низ, і верх
+  сточуються на клин і клеяться між собою: ЗК гостра, як у профілю (задача 12).
 
 Пази (задача 10): наскрізні, зверху й знизу на лінії кожної проміжної нервюри, під її
 виступи (``foam_ribs.tab_range``): довжина виступу + посадка вздовж контуру, товщина
@@ -203,11 +204,38 @@ def web_slots(
     return out
 
 
+def bevel_lengths(project: Project, st: RibStation) -> tuple[float, float]:
+    """(низ, верх): довжина скосу від ЗК уздовж зовнішнього контуру станції, мм — до
+    місця, де товщина профілю = 2 обшивки (обидві обшивки сточуються до середини), але не
+    менше ``foam.te_glue_width``."""
+    skin = project.materials[project.spec.wing.materials.skin]
+    assert isinstance(skin, SheetMaterial)
+    af, c = st.airfoil, st.chord
+    th = af.thickness() * c * st.v_scale
+    thin = af.x[(th < 2 * skin.thickness.measured) & (af.x > 0.3)]
+    x_meet = float(thin.min()) * c if thin.size else c
+    curve = wrap_curve_2d(st)
+    le = N_SIDE - 1
+    out = []
+    for side in (curve[: le + 1], curve[le:][::-1]):  # від ЗК низу / ЗК верху до носка
+        k = int(np.argmax(side[:, 0] <= x_meet)) if (side[:, 0] <= x_meet).any() else 0
+        out.append(max(project.settings.foam.te_glue_width, length_of(side[: k + 1])))
+    return out[0], out[1]
+
+
+def length_of(pts: np.ndarray) -> float:
+    return float(np.sum(np.linalg.norm(np.diff(pts, axis=0), axis=1)))
+
+
+def _point_from_start(edge: np.ndarray, dist: float) -> np.ndarray:
+    """Точка ламаної на відстані dist від її початку (уздовж ламаної)."""
+    return _point_at(edge[::-1], dist)
+
+
 def build_wrap_skin_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
     skin = project.materials[project.spec.wing.materials.skin]
     assert isinstance(skin, SheetMaterial)
     th = project.settings.parts.engrave_text_height
-    glue = project.settings.foam.te_glue_width
     grain = None if skin.grain == "none" else 0.0
     parts = []
     for p in wing.panels:
@@ -235,11 +263,15 @@ def build_wrap_skin_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
             poly = poly.difference(unary_union(slots))
         le = N_SIDE - 1
         fold = np.vstack([a2[le], b2[le]])
-        bevel = np.vstack([_point_at(a2, glue), _point_at(b2, glue)])
+        # лінії скосу: верх — від кінця контуру, низ — від початку (контур: ЗК низ → носок →
+        # ЗК верх); на кожному краї панелі — своя довжина (хорда звужується)
+        (lo_a, up_a), (lo_b, up_b) = bevel_lengths(project, sts[0]), bevel_lengths(project, sts[-1])
+        bevel = np.vstack([_point_at(a2, up_a), _point_at(b2, up_b)])
+        bevel_lo = np.vstack([_point_from_start(a2, lo_a), _point_from_start(b2, lo_b)])
 
         minx, miny = poly.bounds[0], poly.bounds[1]
         poly = affinity.translate(poly, -minx, -miny)
-        lines = [ln - [minx, miny] for ln in (fold, bevel)]
+        lines = [ln - [minx, miny] for ln in (fold, bevel, bevel_lo)]
 
         pid = f"W{p.index + 1}-SKIN"
         warnings = []
