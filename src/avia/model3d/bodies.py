@@ -119,7 +119,8 @@ def _wing_bodies(asm: Assembly) -> list[Body]:
         n = np.cross(_E_X, st.e_n)  # усередину крила (до кореня) для правої половини
         # кінцева нервюра — усередині обшивки: її зовнішня грань на краю обшивки (площині
         # станції), а не середина (інакше половина товщини виступала б назовні)
-        shift = 0.0 if st.kind is StationKind.tip else t / 2
+        # подвійна коренева: права — від площини кореня назовні, ліва — її дзеркало
+        shift = {StationKind.tip: 0.0, StationKind.root: t}.get(st.kind, t / 2)
 
         def mapping(v: Array, st=st, n=n, shift=shift) -> Array:  # noqa: ANN001
             return st.origin + v[:, :1] * _E_X + v[:, 1:2] * st.e_n + (v[:, 2:3] - shift) * n
@@ -546,7 +547,8 @@ def _foam_wing_bodies(asm: Assembly) -> list[Body]:
         n = np.cross(_E_X, st.e_n)  # усередину крила (до кореня) для правої половини
         # кінцева нервюра — усередині обшивки: її зовнішня грань на краю обшивки (площині
         # станції), а не середина (інакше половина товщини виступала б назовні)
-        shift = 0.0 if st.kind is StationKind.tip else t / 2
+        # подвійна коренева: права — від площини кореня назовні, ліва — її дзеркало
+        shift = {StationKind.tip: 0.0, StationKind.root: t}.get(st.kind, t / 2)
 
         def mapping(v: Array, st=st, n=n, shift=shift) -> Array:  # noqa: ANN001
             return st.origin + v[:, :1] * _E_X + v[:, 1:2] * st.e_n + (v[:, 2:3] - shift) * n

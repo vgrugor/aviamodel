@@ -89,7 +89,8 @@ def test_break_slot_is_double_width(webs):
     yc = 0.5 * (ylo + y)
     assert not whole.contains(Point(yc + 0.9 * t, z))  # подвійна нервюра: проріз ширший за t
     root = web_profile(project, wing)[0]
-    assert whole.contains(Point(root[1] + 0.6 * t + 1, 0.5 * (root[2] + root[3])))
+    # корінь теж подвійний: проріз −t…+t, далі — стінка
+    assert whole.contains(Point(root[1] + t + 1.5, 0.5 * (root[2] + root[3])))
 
 
 def test_impossible_split_reports(example_dir):
@@ -180,3 +181,60 @@ def test_web_end_fills_tip_rib_slot(webs):
         for d in (-t + 0.3, -t / 2, -0.3):
             q = np.array([y, mid]) + n * d - en * 0.5 * (mid - lo)
             assert not whole.contains(Point(sign * q[0], q[1])), d
+
+
+def _tab_ys(wing, tabs):
+    return sorted(
+        wing.panels[t.panel].y0
+        + 0.5 * (t.t0 + t.t1) * (wing.panels[t.panel].y1 - wing.panels[t.panel].y0)
+        for t in tabs
+    )
+
+
+def test_web_tab_in_every_bay_without_joint(webs):
+    """За замовчуванням (spar_tab_pitch = 0) — по виступу в кожному прольоті між нервюрами.
+    У короткому прольоті зі стиком стінки (Z-ступінь посередині) виступ не вміщується."""
+    from avia.parts2d.spar_web import web_tabs
+
+    project, wing, parts = webs
+    ys = _tab_ys(wing, web_tabs(project, wing))
+    rib_ys = sorted(s.y for s in wing.stations)
+    joints = [abs(j) for j in _joints(parts)]
+    for a, b in zip(rib_ys, rib_ys[1:], strict=False):
+        inside = [y for y in ys if a < y < b]
+        assert len(inside) <= 1
+        if not any(a < j < b for j in joints):
+            assert len(inside) == 1, (a, b)
+
+
+def test_web_tab_shifted_off_joint_in_long_bay(example_dir):
+    """Довгі прольоти (крок нервюр 100 мм): виступ є й у прольоті зі стиком — поруч зі
+    стиком, не на ньому."""
+    from avia.parts2d.spar_web import web_tabs
+
+    project, wing, parts = build(example_dir, "wing:\n  rib_pitch_max: 100\n")
+    fs = project.settings.foam
+    ys = _tab_ys(wing, web_tabs(project, wing))
+    rib_ys = sorted(s.y for s in wing.stations)
+    bays = list(zip(rib_ys, rib_ys[1:], strict=False))
+    assert len(ys) == len(bays)
+    joints = [abs(j) for j in _joints(parts)]
+    with_joint = [(a, b) for a, b in bays if any(a < j < b for j in joints)]
+    assert with_joint
+    for a, b in with_joint:
+        (y,) = [y for y in ys if a < y < b]
+        assert all(abs(y - j) >= fs.spar_tab_length / 2 + Z_STEP / 2 for j in joints)
+
+
+def test_root_slot_fits_double_rib(webs):
+    """Проріз стінки біля кореня — під дві нервюри (−t…+t), нижня половина."""
+    import numpy as np
+
+    project, wing, parts = webs
+    whole = unary_union([p.outline for p in parts])
+    st, y, lo, mid, hi, *_ = web_profile(project, wing)[0]
+    t = project.materials["xps-4.5"].thickness.measured
+    zq = 0.5 * (lo + mid)
+    for yq in np.linspace(-t + 0.3, t - 0.3, 5):
+        assert not whole.contains(Point(yq, zq))
+    assert whole.contains(Point(t + 1.5, zq)) and whole.contains(Point(-t - 1.5, zq))

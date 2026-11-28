@@ -10,11 +10,11 @@
 лінійно між станціями: стінка точно збігається з нервюрами.
 
 З'єднання з нервюрами «у замок»: нервюра має проріз зверху до середини, стінка —
-знизу до середини (ширина = товщина нервюри + посадка; нервюра зламу подвійна).
+знизу до середини (ширина = товщина нервюри + посадка; нервюри зламу й кореня подвійні).
 
 Виступи (задача 11): зверху й знизу стінки до зовнішньої поверхні профілю, у наскрізні
-пази обшивки; посередині прольотів між нервюрами, не частіше ``foam.spar_tab_pitch``,
-симетрично на обох половинах, у прольотах без стиків стінки.
+пази обшивки; посередині кожного прольоту між нервюрами (``foam.spar_tab_pitch`` > 0 —
+рідше), симетрично на обох половинах; якщо посередині стик стінки — поруч, поза стиком.
 
 Стінка ріжеться на частини, що вміщуються в поле лазера. Стики — Z-подібні
 (ступінь на середині висоти, довжина ``Z_STEP``), посередині прольоту між нервюрами і
@@ -167,20 +167,34 @@ def web_tabs(project: Project, wing: WingGeometry) -> list[WebTab]:
     web = _sheet(project, project.spec.wing.materials.spar_web)
     joints = _joint_positions(project, _mirror(web_profile(project, wing)), _max_len(project, web))
     sts = sorted(wing.stations, key=lambda s: s.y)
-    margin = length / 2 + Z_STEP / 2 + 2.0
+    margin = length / 2 + Z_STEP / 2 + 2.0  # від стику стінки
+    clear = length / 2 + 5.0  # від нервюри
+    stops = sorted({abs(j) for j in joints})  # стики обох половин (вони несиметричні)
     cands: list[float] = []
     for a, b in zip(sts, sts[1:], strict=False):
-        yc = 0.5 * (a.y + b.y)
-        if 0.5 * (b.y - a.y) - length / 2 < 5.0:
+        lo, hi = a.y + clear, b.y - clear
+        if lo > hi:
             continue  # проліт закороткий — виступ зайшов би на нервюру
-        if any(abs(abs(j) - yc) < margin for j in joints):
-            continue  # стик стінки (на будь-якій половині)
-        cands.append(yc)
+        mid = 0.5 * (a.y + b.y)
+        # посередині прольоту; якщо там стик — найближче місце поруч, поза стиком
+        options = [mid] + [j + d for j in stops for d in (-margin, margin)]
+        ok = [
+            y
+            for y in options
+            if lo - 1e-9 <= y <= hi + 1e-9 and all(abs(y - j) >= margin - 1e-9 for j in stops)
+        ]
+        if ok:
+            cands.append(min(ok, key=lambda y: abs(y - mid)))
     chosen: list[float] = []
     for yc in cands:
         if not chosen or yc - chosen[-1] >= fs.spar_tab_pitch - 1e-6:
             chosen.append(yc)
-    if cands and chosen and cands[-1] - chosen[-1] >= 0.5 * fs.spar_tab_pitch:
+    if (
+        cands
+        and chosen
+        and fs.spar_tab_pitch > 0
+        and cands[-1] - chosen[-1] >= 0.5 * fs.spar_tab_pitch
+    ):
         chosen.append(cands[-1])  # законцівку теж охоплюємо
     out = []
     for yc in chosen:
@@ -236,13 +250,9 @@ def build_spar_web_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
     slots = []
     for st, y, z_lo, z_mid, _, ylo, _, en in prof:
         rib_m = _sheet(project, wm.heavy_rib if st.heavy else wm.rib)
-        t = rib_m.thickness.measured * (2 if st.kind is StationKind.brk else 1)
-        w = t + web.laser.fit_clearance
-        if st.kind is StationKind.brk:
-            # дві нервюри зламу стоять у площинах своїх панелей: між ними клин, що на висоті
-            # прорізу h розходиться на 2·h·tan(ΔΓ/2) — проріз ширший на цю величину
-            half = math.acos(max(-1.0, min(1.0, 1.0 / st.v_scale)))
-            w += 2 * math.hypot(y - ylo, z_mid - z_lo + 1.0) * math.tan(half)
+        double = st.kind in (StationKind.brk, StationKind.root)  # подвійні нервюри
+        t = rib_m.thickness.measured * (2 if double else 1)
+        cl = web.laser.fit_clearance
         e = np.array(en) / np.hypot(*en)
         perp = np.array([e[1], -e[0]])
         p_lo = np.array([ylo, z_lo]) - e * 1.0
@@ -252,13 +262,32 @@ def build_spar_web_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
             out_dir = perp if perp[0] * y > 0 else -perp
             p_lo = p_lo - out_dir * t / 2
             p_mid = p_mid - out_dir * t / 2
+        half_lo = half_mid = 0.5 * (t + cl)
+        if st.kind is StationKind.brk:
+            # дві нервюри зламу стоять у площинах своїх панелей (товщина кожної — уздовж її
+            # e_s): у площині стінки, на висоті w від лінії зламу (уздовж бісектриси), вони
+            # займають 2·t₁/cos δ − 2·σ·w·tan δ, δ = ΔΓ/2, σ — знак зміни V (для V угору
+            # слід ширшає донизу). Проріз — трапеція за цим слідом + посадка
+            delta = math.acos(max(-1.0, min(1.0, 1.0 / st.v_scale)))
+            g_in = wing.panels[st.panel - 1].dihedral_deg
+            g_out = wing.panels[st.panel].dihedral_deg
+            sigma = 1.0 if g_out >= g_in else -1.0
+            t1 = 0.5 * t
+            origin = np.array([math.copysign(abs(st.origin[1]), y), st.origin[2]])
+
+            half_lo, half_mid = (
+                t1 / math.cos(delta)
+                - sigma * float(np.dot(pt - origin, e)) * math.tan(delta)
+                + 0.5 * cl
+                for pt in (p_lo, p_mid)
+            )
         slots.append(
             Polygon(
                 [
-                    p_lo - perp * w / 2,
-                    p_lo + perp * w / 2,
-                    p_mid + perp * w / 2,
-                    p_mid - perp * w / 2,
+                    p_lo - perp * half_lo,
+                    p_lo + perp * half_lo,
+                    p_mid + perp * half_mid,
+                    p_mid - perp * half_mid,
                 ]
             )
         )

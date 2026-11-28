@@ -36,6 +36,8 @@ def test_foam_geometry_has_no_strips_and_double_break_rib(foam):
     assert wing.members == () and wing.braces == ()
     brk = next(s for s in wing.stations if s.kind is StationKind.brk)
     assert brk.quantity == 4  # подвійна × дві половини
+    root = next(s for s in wing.stations if s.kind is StationKind.root)
+    assert root.quantity == 2  # подвійна: по нервюрі під кожну половину обшивки
     assert next(r for r in ribs if r.id == brk.id).quantity == 4
 
 

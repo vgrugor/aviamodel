@@ -111,3 +111,62 @@ def test_tip_rib_inside_skin(foam):
     # уздовж розмаху панелі; допуск 0.3 мм покриває нахил через кут установки крила
     e = pan.e_s
     assert (rib @ e).max() <= (skin @ e).max() + 0.3
+
+
+def test_double_root_rib_one_per_half(foam):
+    """Подвійна коренева нервюра: права — від площини кореня назовні, ліва — дзеркало;
+    кожна половина обшивки лягає на свою нервюру на всю її товщину."""
+    _, asm, bodies = foam
+    b = {x.id: x for x in bodies}
+    t = asm.project.materials["xps-4.5"].thickness.measured
+    r, left = b["W-R00-R"].mesh.bounds, b["W-R00-L"].mesh.bounds
+    assert r[0][1] == pytest.approx(0.0, abs=0.05) and r[1][1] == pytest.approx(t, abs=0.05)
+    assert left[1][1] == pytest.approx(0.0, abs=0.05) and left[0][1] == pytest.approx(-t, abs=0.05)
+
+
+def test_break_web_slot_matches_double_rib_footprint(foam):
+    """Проріз стінки на зламі — рівно під слід двох нервюр зламу в площині стінки (нижче
+    хорди ширший, вище — вужчий): ні зайвого зазору, ні перекриття."""
+    import numpy as np
+    from shapely.geometry import LineString, Polygon
+    from shapely.ops import unary_union
+
+    from avia.geometry import StationKind
+    from avia.model3d.bodies import _wing_to_model
+
+    _, asm, bodies = foam
+    b = {x.id: x for x in bodies}
+    inv = np.linalg.inv(_wing_to_model(asm))
+    st = next(s for s in asm.wing.stations if s.kind is StationKind.brk)
+    x_sp = st.origin[0] + asm.wing.spar_position * st.chord
+    cl = asm.project.materials["xps-4.5"].laser.fit_clearance
+
+    def footprint(ids):
+        polys = []
+        for k in ids:
+            m = b[k].mesh.copy()
+            m.apply_transform(inv)
+            sec = m.section(plane_origin=[x_sp, 0, 0], plane_normal=[1, 0, 0])
+            polys += [Polygon(e[:, 1:3]).buffer(0) for e in sec.discrete if len(e) >= 3]
+        return unary_union(polys)
+
+    ribs = footprint([st.id + "a-R", st.id + "b-R"])
+    webs = footprint([k for k in b if k.startswith("W-WEB")])
+    o = st.origin[1:3]
+    en = st.e_n[1:3] / np.linalg.norm(st.e_n[1:3])
+    along = np.array([en[1], -en[0]])
+    checked = 0
+    for w in np.linspace(-3, 3, 13):
+        p = o + en * w
+        line = LineString([p - along * 15, p + along * 15])
+        rib_w = line.intersection(ribs).length
+        if rib_w < 5:
+            continue  # нижче/вище нервюр (там і стінки немає або проріз нервюри)
+        centre = line.interpolate(0.5, normalized=True)
+        gap = line.difference(webs)
+        parts = [g for g in getattr(gap, "geoms", [gap]) if g.distance(centre) < 1e-6]
+        if not parts or parts[0].length > 20:
+            continue  # вище/нижче стінки
+        assert parts[0].length == pytest.approx(rib_w + cl, abs=0.1), w
+        checked += 1
+    assert checked >= 3

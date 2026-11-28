@@ -371,9 +371,12 @@ def build_wing(project: Project, library: AirfoilLibrary) -> WingGeometry:
     panels = build_panels(project, library)
     stations = build_stations(panels, s.rib_pitch_max)
     if project.spec.wing.construction is WingConstruction.foam_wrap:
-        # XPS: рейок і накладок V немає; нервюра зламу подвійна (ADR-0008)
+        # XPS: рейок і накладок V немає; нервюри зламу й кореня подвійні (ADR-0008) — на
+        # них стики обшивки, і кожна половина обшивки лягає на свою нервюру
         stations = tuple(
-            replace(st, quantity=2 * st.quantity) if st.kind is StationKind.brk else st
+            replace(st, quantity=2 * st.quantity)
+            if st.kind in (StationKind.brk, StationKind.root)
+            else st
             for st in stations
         )
         return WingGeometry(
