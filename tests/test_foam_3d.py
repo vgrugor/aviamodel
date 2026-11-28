@@ -87,3 +87,13 @@ def test_foam_assembly_steps(foam):
     assert steps["F-05"] > steps["W1-SKIN-R"]
     titles = step_titles(construction=WingConstruction.foam_wrap)
     assert "у замок" in titles[1] and "Обгортальна" in titles[2]
+
+
+def test_web_tabs_pass_through_skin_slots(foam, monkeypatch):
+    """Без пазів в обшивці виступи стінки в неї впираються — тобто пази справді на місці."""
+    from avia.model3d import bodies as B
+
+    _, asm, _ = foam
+    monkeypatch.setattr(B, "_web_slot_boxes", lambda asm, panel: [])
+    cols = find_collisions(build_bodies(asm))
+    assert any({c.a[:5], c.b[:5]} & {"W-WEB"} and ("SKIN" in c.a or "SKIN" in c.b) for c in cols)

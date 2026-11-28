@@ -12,6 +12,10 @@
 З'єднання з нервюрами «у замок»: нервюра має проріз зверху до середини, стінка —
 знизу до середини (ширина = товщина нервюри + посадка; нервюра зламу подвійна).
 
+Виступи (задача 11): зверху й знизу стінки до зовнішньої поверхні профілю, у наскрізні
+пази обшивки; посередині прольотів між нервюрами, не частіше ``foam.spar_tab_pitch``,
+симетрично на обох половинах, у прольотах без стиків стінки.
+
 Стінка ріжеться на частини, що вміщуються в поле лазера. Стики — Z-подібні
 (ступінь на середині висоти, довжина ``Z_STEP``), посередині прольоту між нервюрами і
 не ближче ``foam.spar_joint_offset`` від стиків обшивки (корінь і злами).
@@ -20,6 +24,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 import numpy as np
 from shapely.geometry import LineString, Polygon, box
@@ -121,6 +126,94 @@ def _joint_positions(project: Project, prof, max_len: float) -> list[float]:  # 
     return joints
 
 
+def _max_len(project: Project, web: SheetMaterial) -> float:
+    W, _ = usable_sheet(web, project.spec.laser.bed)
+    nest = project.settings.nesting
+    return W - 2 * nest.sheet_margin - nest.part_spacing - 2.0
+
+
+@dataclass(frozen=True)
+class WebTab:
+    """Виступ стінки на правій половині (ліва — дзеркальна)."""
+
+    panel: int
+    """Індекс панелі."""
+    t0: float
+    t1: float
+    """Межі виступу — параметр уздовж панелі."""
+
+
+def web_point(wing: WingGeometry, panel: int, t: float, w: float) -> np.ndarray:
+    """Точка площини стінки: на лінії лонжерона панелі при параметрі t, висота w уздовж
+    нормалі панелі."""
+    p = wing.panels[panel]
+    u = wing.spar_position * p.chord(t)
+    return p.le_point(t) + np.array([u, 0.0, 0.0]) + w * p.e_n
+
+
+def surface_w(wing: WingGeometry, panel: int, t: float) -> tuple[float, float]:
+    """(низ, верх) зовнішньої поверхні профілю на лінії лонжерона, уздовж нормалі панелі."""
+    p = wing.panels[panel]
+    af, c = p.airfoil(t), p.chord(t)
+    xs = wing.spar_position
+    return float(np.interp(xs, af.x, af.lower)) * c, float(np.interp(xs, af.x, af.upper)) * c
+
+
+def web_tabs(project: Project, wing: WingGeometry) -> list[WebTab]:
+    fs = project.settings.foam
+    length = fs.spar_tab_length
+    if length <= 0:
+        return []
+    web = _sheet(project, project.spec.wing.materials.spar_web)
+    joints = _joint_positions(project, _mirror(web_profile(project, wing)), _max_len(project, web))
+    sts = sorted(wing.stations, key=lambda s: s.y)
+    margin = length / 2 + Z_STEP / 2 + 2.0
+    cands: list[float] = []
+    for a, b in zip(sts, sts[1:], strict=False):
+        yc = 0.5 * (a.y + b.y)
+        if 0.5 * (b.y - a.y) - length / 2 < 5.0:
+            continue  # проліт закороткий — виступ зайшов би на нервюру
+        if any(abs(abs(j) - yc) < margin for j in joints):
+            continue  # стик стінки (на будь-якій половині)
+        cands.append(yc)
+    chosen: list[float] = []
+    for yc in cands:
+        if not chosen or yc - chosen[-1] >= fs.spar_tab_pitch - 1e-6:
+            chosen.append(yc)
+    if cands and chosen and cands[-1] - chosen[-1] >= 0.5 * fs.spar_tab_pitch:
+        chosen.append(cands[-1])  # законцівку теж охоплюємо
+    out = []
+    for yc in chosen:
+        p = next(q for q in wing.panels if q.y0 - 1e-9 <= yc <= q.y1 + 1e-9)
+        tc, dt = p.t_of_y(yc), 0.5 * length / p.length
+        out.append(WebTab(p.index, tc - dt, tc + dt))
+    return out
+
+
+def _tab_polygons(project: Project, wing: WingGeometry) -> list[Polygon]:
+    """Виступи стінки в системі деталі (Y, Z), обидві половини; з перекриттям 0.5 мм
+    у тіло стінки, щоб злитися з ним."""
+    skin = _sheet(project, project.spec.wing.materials.skin).thickness.measured
+    out = []
+    for tab in web_tabs(project, wing):
+        for side in (0, 1):  # низ, верх
+            pts = []
+            for t in (tab.t0, tab.t1):
+                w_out = surface_w(wing, tab.panel, t)[side]
+                w_in = w_out + (skin + 0.5) * (1 if side == 0 else -1)
+                pts.append((t, w_out, w_in))
+            quad = [
+                web_point(wing, tab.panel, pts[0][0], pts[0][1]),
+                web_point(wing, tab.panel, pts[1][0], pts[1][1]),
+                web_point(wing, tab.panel, pts[1][0], pts[1][2]),
+                web_point(wing, tab.panel, pts[0][0], pts[0][2]),
+            ]
+            yz = np.array([[q[1], q[2]] for q in quad])
+            for sign in (1.0, -1.0):
+                out.append(Polygon(yz * [sign, 1.0]).buffer(0))
+    return out
+
+
 def build_spar_web_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
     wm = project.spec.wing.materials
     web = _sheet(project, wm.spar_web)
@@ -132,8 +225,22 @@ def build_spar_web_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
     hi = np.array([p[4] for p in prof])
     y_lo = np.array([p[5] for p in prof])
     y_hi = np.array([p[6] for p in prof])
+    # на кінцевих нервюрах стінка доходить до зовнішньої грані нервюри (а не до її
+    # середини — площини станції), щоб увійти в проріз «у замок» на всю товщину
+    oy_hi, o_hi, oy_lo, o_lo = y_hi.copy(), hi.copy(), y_lo.copy(), lo.copy()
+    for end, inner in ((0, 1), (-1, -2)):
+        st_end = prof[end][0]
+        half = 0.5 * _sheet(project, wm.heavy_rib if st_end.heavy else wm.rib).thickness.measured
+        en = np.array(prof[end][7]) / np.hypot(*prof[end][7])
+        n = np.array([en[1], -en[0]])  # нормаль площини нервюри в (Y, Z)
+        if np.dot(n, [ys[end] - ys[inner], mid[end] - mid[inner]]) < 0:
+            n = -n
+        oy_hi[end] += n[0] * half
+        o_hi[end] += n[1] * half
+        oy_lo[end] += n[0] * half
+        o_lo[end] += n[1] * half
     outline = Polygon(
-        np.vstack([np.column_stack([y_hi, hi]), np.column_stack([y_lo[::-1], lo[::-1]])])
+        np.vstack([np.column_stack([oy_hi, o_hi]), np.column_stack([oy_lo[::-1], o_lo[::-1]])])
     ).buffer(0)
 
     # «у замок»: прорізи знизу до середини на кожній нервюрі, уздовж нервюри (на вусі з V
@@ -163,12 +270,12 @@ def build_spar_web_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
             )
         )
     outline = outline.difference(unary_union(slots))
+    tabs = _tab_polygons(project, wing)
+    if tabs:
+        outline = outline.union(unary_union(tabs))
 
     # частини
-    W, _ = usable_sheet(web, project.spec.laser.bed)
-    max_len = (
-        W - 2 * project.settings.nesting.sheet_margin - project.settings.nesting.part_spacing - 2.0
-    )
+    max_len = _max_len(project, web)
     joints = _joint_positions(project, prof, max_len)
     pieces: list[Polygon] = []
     rest = outline

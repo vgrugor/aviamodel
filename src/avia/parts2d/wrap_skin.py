@@ -17,6 +17,9 @@
 контуру однакова на всіх станціях панелі (той самий профіль), частка вздовж розмаху —
 за Y станції.
 
+Пази під виступи стінки лонжерона (задача 11): на лінії лонжерона, уздовж розмаху —
+виступ + посадка, поперек — товщина стінки + посадка.
+
 Права й ліва обшивки — дзеркальні окремі деталі (``…-R``/``…-L``): скотч на одному
 боці листа, тож перевертати вирізану деталь не можна.
 
@@ -155,6 +158,51 @@ def tab_slots(
     return out
 
 
+def _patch(a2: np.ndarray, b2: np.ndarray, k0: float, k1: float, ta: float, tb: float) -> Polygon:
+    """Ділянка розгортки між дробовими індексами контуру k0..k1 і частками розмаху ta..tb
+    (твірні прямі: точка = (1 − t)·a2(k) + t·b2(k))."""
+    ks = np.linspace(k0, k1, 6)
+    lo = [(1 - ta) * _at(a2, k) + ta * _at(b2, k) for k in ks]
+    hi = [(1 - tb) * _at(a2, k) + tb * _at(b2, k) for k in ks]
+    return Polygon(np.vstack([lo, hi[::-1]])).buffer(0)
+
+
+def web_slots(
+    project: Project,
+    wing: WingGeometry,
+    panel: int,
+    sts: list[RibStation],
+    a2,
+    b2,  # noqa: ANN001
+) -> list[Polygon]:
+    """Наскрізні пази під виступи стінки лонжерона на панелі (система розгортки)."""
+    from .spar_web import web_tabs
+
+    wm = project.spec.wing.materials
+    skin = project.materials[wm.skin]
+    web = project.materials[wm.spar_web]
+    assert isinstance(skin, SheetMaterial) and isinstance(web, SheetMaterial)
+    cl = skin.laser.fit_clearance
+    half_w = 0.5 * (web.thickness.measured + cl)
+    p = wing.panels[panel]
+    dt = 0.5 * cl / p.length
+    out = []
+    for tab in web_tabs(project, wing):
+        if tab.panel != panel:
+            continue
+        tc = 0.5 * (tab.t0 + tab.t1)
+        st = min(sts, key=lambda s: abs(p.t_of_y(s.y) - tc))  # той самий профіль, масштаб хорди
+        curve = wrap_curve_2d(st)
+        u = wing.spar_position * st.chord
+        le = N_SIDE - 1
+        for lo, hi in ((0, le), (le, len(curve) - 1)):
+            k0, k1 = sorted(
+                (_index_at_u(curve, lo, hi, u - half_w), _index_at_u(curve, lo, hi, u + half_w))
+            )
+            out.append(_patch(a2, b2, k0, k1, tab.t0 - dt, tab.t1 + dt))
+    return out
+
+
 def build_wrap_skin_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
     skin = project.materials[project.spec.wing.materials.skin]
     assert isinstance(skin, SheetMaterial)
@@ -180,7 +228,9 @@ def build_wrap_skin_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
             b2[:, 1] *= -1
 
         poly = Polygon(np.vstack([a2, b2[::-1]])).buffer(0)
-        slots = tab_slots(project, wing, sts, a2, b2)
+        slots = tab_slots(project, wing, sts, a2, b2) + web_slots(
+            project, wing, p.index, sts, a2, b2
+        )
         if slots:
             poly = poly.difference(unary_union(slots))
         le = N_SIDE - 1

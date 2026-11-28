@@ -5,6 +5,7 @@ import pytest
 import yaml
 from foam_support import make_foam_project
 from shapely import affinity
+from shapely.geometry import Polygon
 
 from avia.airfoil import AirfoilLibrary
 from avia.config import load_project
@@ -57,7 +58,9 @@ def test_developed_width_is_outer_contour_length(skins):
     # площа розгортки = середній контур × довжина панелі (конус)
     tip = panel_stations(wing, 0)[-1]
     expected = 0.5 * (contour + length(wrap_curve(tip))) * wing.panels[0].length
-    assert parts["W1-SKIN-R"].outline.area == pytest.approx(expected, rel=0.01)
+    # площа за зовнішнім контуром (без пазів під виступи)
+    shell = Polygon(parts["W1-SKIN-R"].outline.exterior)
+    assert shell.area == pytest.approx(expected, rel=0.01)
 
 
 def test_fold_and_bevel_lines(skins):
@@ -104,7 +107,7 @@ def test_tab_slots_where_rib_tabs_land(skins):
     sts = panel_stations(wing, 0)
     tabbed = [st for st in sts[1:-1] if tab_range(project, wing, st)]
     holes = [Polygon(h) for h in q.outline.interiors]
-    assert tabbed and len(holes) == 2 * len(tabbed)
+    assert tabbed and len(holes) >= 2 * len(tabbed)  # ще й пази стінки (задача 11)
 
     fold = LineString(q.engrave[0])
     f0, f1 = np.asarray(fold.coords[0]), np.asarray(fold.coords[-1])
@@ -135,3 +138,26 @@ def test_tab_slots_where_rib_tabs_land(skins):
             along = h.intersection(LineString([c, c + d * 20]))
             assert 2 * along.length == pytest.approx(rib_t, abs=0.3)
             assert h.area == pytest.approx(rib_t * project.settings.foam.rib_tab_length, rel=0.1)
+
+
+def test_web_slots_on_spar_line(skins):
+    from shapely.geometry import Polygon
+
+    from avia.parts2d.foam_ribs import tab_range
+    from avia.parts2d.spar_web import web_tabs
+
+    project, wing, parts = skins
+    web_t = project.materials["xps-4.5"].thickness.measured
+    fs = project.settings.foam
+    for p in wing.panels:
+        q = parts[f"W{p.index + 1}-SKIN-R"]
+        n_rib = sum(1 for st in panel_stations(wing, p.index)[1:-1] if tab_range(project, wing, st))
+        n_web = sum(1 for t in web_tabs(project, wing) if t.panel == p.index)
+        holes = [Polygon(h) for h in q.outline.interiors]
+        assert n_web >= 1
+        assert len(holes) == 2 * (n_rib + n_web)
+        # пази стінки — витягнуті вздовж розмаху: площа ≈ виступ × товщина стінки
+        web_like = [
+            h for h in holes if h.area == pytest.approx(web_t * fs.spar_tab_length, rel=0.15)
+        ]
+        assert len(web_like) >= 2 * n_web

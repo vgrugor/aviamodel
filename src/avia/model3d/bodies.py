@@ -482,6 +482,29 @@ def _tab_slot_boxes(asm: Assembly, sts: list) -> list[trimesh.Trimesh]:
     return out
 
 
+def _web_slot_boxes(asm: Assembly, panel: int) -> list[trimesh.Trimesh]:
+    """Бруски пазів під виступи стінки лонжерона на панелі (права половина)."""
+    from ..parts2d.spar_web import web_point, web_tabs
+
+    project, wing = asm.project, asm.wing
+    wm = project.spec.wing.materials
+    skin = project.materials[wm.skin]
+    web = project.materials[wm.spar_web]
+    assert isinstance(skin, SheetMaterial) and isinstance(web, SheetMaterial)
+    cl = skin.laser.fit_clearance
+    p = wing.panels[panel]
+    out = []
+    for tab in web_tabs(project, wing):
+        if tab.panel != panel:
+            continue
+        tf = np.eye(4)
+        tf[:3, 0], tf[:3, 1], tf[:3, 2] = _E_X, p.e_s, p.e_n
+        tf[:3, 3] = web_point(wing, panel, 0.5 * (tab.t0 + tab.t1), 0.0)
+        ext = (web.thickness.measured + cl, (tab.t1 - tab.t0) * p.length + cl, 2 * p.chord0)
+        out.append(trimesh.creation.box(extents=ext, transform=tf))
+    return out
+
+
 def _foam_wing_bodies(asm: Assembly) -> list[Body]:
     from ..parts2d.wrap_skin import panel_stations, to_3d_physical, wrap_curve_2d
 
@@ -537,7 +560,7 @@ def _foam_wing_bodies(asm: Assembly) -> list[Body]:
             outer.append(to_3d_physical(st, uw))
             inner.append(to_3d_physical(st, _wrap_inner(st, uw, t)))
         mesh = _cell_mesh(outer, inner)
-        cuts = _tab_slot_boxes(asm, sts)
+        cuts = _tab_slot_boxes(asm, sts) + _web_slot_boxes(asm, p.index)
         if cuts:
             # наскрізні пази під виступи нервюр (задача 10)
             mesh = trimesh.boolean.difference([mesh, *cuts], engine="manifold")
@@ -554,7 +577,8 @@ def _foam_wing_bodies(asm: Assembly) -> list[Body]:
         t_web = _thickness(asm, part)
 
         def x_spar(y: Array) -> Array:
-            ay = np.abs(y)
+            # кінці стінки заходять у кінцеві нервюри трохи за розмах — X як на законцівці
+            ay = np.minimum(np.abs(y), wing.half_span)
             xs = np.empty_like(ay)
             for pp in wing.panels:
                 msk = (ay >= pp.y0 - 1e-9) & (ay <= pp.y1 + 1e-9)

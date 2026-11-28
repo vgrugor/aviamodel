@@ -34,8 +34,9 @@ def test_web_spans_tip_to_tip_in_pieces(webs):
     project, wing, parts = webs
     whole = unary_union([p.outline for p in parts])
     minx, _, maxx, _ = whole.bounds
-    assert minx == pytest.approx(-wing.half_span, abs=1) and maxx == pytest.approx(
-        wing.half_span, abs=1
+    # кінці — на зовнішній грані кінцевих нервюр (трохи за розмахом)
+    assert minx == pytest.approx(-wing.half_span, abs=3) and maxx == pytest.approx(
+        wing.half_span, abs=3
     )
     assert sum(p.outline.area for p in parts) == pytest.approx(
         whole.area, rel=1e-6
@@ -94,3 +95,81 @@ def test_break_slot_is_double_width(webs):
 def test_impossible_split_reports(example_dir):
     with pytest.raises(ValueError, match="неможливо поділити"):
         build(example_dir, "foam:\n  spar_joint_offset: 400\n")
+
+
+# ---------------------------------------------------------- виступи стінки (задача 11)
+
+
+def _joints(parts):
+    """Y стиків стінки: межі між сусідніми частинами."""
+    xs = sorted((p.outline.bounds[0], p.outline.bounds[2]) for p in parts)
+    return [0.5 * (a[1] + b[0]) for a, b in zip(xs, xs[1:], strict=False)]
+
+
+def test_web_tabs_spread_symmetric_and_clear_of_joints(webs):
+    from avia.parts2d.spar_web import web_tabs
+
+    project, wing, parts = webs
+    fs = project.settings.foam
+    tabs = web_tabs(project, wing)
+    ys = [
+        wing.panels[t.panel].y0
+        + 0.5 * (t.t0 + t.t1) * (wing.panels[t.panel].y1 - wing.panels[t.panel].y0)
+        for t in tabs
+    ]
+    assert len(ys) >= 3
+    assert {t.panel for t in tabs} == {p.index for p in wing.panels}  # кожна панель
+    assert ys[0] < 0.25 * wing.half_span and ys[-1] > 0.75 * wing.half_span  # увесь розмах
+    assert all(b - a >= 0.5 * fs.spar_tab_pitch for a, b in zip(ys, ys[1:], strict=False))
+    rib_ys = [s.y for s in wing.stations]
+    for y in ys:
+        assert min(abs(y - r) for r in rib_ys) >= fs.spar_tab_length / 2 + 2  # не на нервюрі
+        for j in _joints(parts):  # не на стику (на жодній половині)
+            assert abs(abs(j) - y) >= fs.spar_tab_length / 2 + Z_STEP / 2
+
+
+def test_web_tabs_reach_outer_surface(webs):
+    from avia.parts2d.spar_web import surface_w, web_point, web_tabs
+
+    project, wing, parts = webs
+    whole = unary_union([p.outline for p in parts])
+    for tab in web_tabs(project, wing):
+        tc = 0.5 * (tab.t0 + tab.t1)
+        lo, hi = surface_w(wing, tab.panel, tc)
+        for sign in (1.0, -1.0):  # обидві половини
+            for w, inward in ((hi, -0.3), (lo, 0.3)):
+                q = web_point(wing, tab.panel, tc, w + inward)
+                assert whole.contains(Point(sign * q[1], q[2]))
+                q = web_point(wing, tab.panel, tc, w - inward)
+                assert not whole.contains(Point(sign * q[1], q[2]))
+        # поруч із виступом стінка — лише до внутрішньої поверхні обшивки
+        t_out = tab.t1 + 3 / wing.panels[tab.panel].length
+        q = web_point(wing, tab.panel, t_out, surface_w(wing, tab.panel, t_out)[1] - 1.0)
+        assert not whole.contains(Point(q[1], q[2]))
+
+
+def test_spar_tab_length_zero_disables(example_dir):
+    from avia.parts2d.spar_web import web_tabs
+
+    project, wing, _ = build(example_dir, "foam:\n  spar_tab_length: 0\n")
+    assert web_tabs(project, wing) == []
+
+
+def test_web_end_fills_tip_rib_slot(webs):
+    """Стінка доходить до зовнішньої грані кінцевої нервюри: верхня половина входить у
+    проріз нервюри на всю її товщину (а не лише до середньої площини)."""
+    import numpy as np
+
+    project, wing, parts = webs
+    whole = unary_union([p.outline for p in parts])
+    st, y, lo, mid, hi, _, _, en = web_profile(project, wing)[-1]
+    half = 0.5 * project.materials["xps-4.5"].thickness.measured
+    en = np.array(en) / np.hypot(*en)
+    n = np.array([en[1], -en[0]])
+    n = n if n[0] > 0 else -n  # назовні від кореня
+    for sign in (1.0, -1.0):  # обидві законцівки
+        pts = np.array(whole.exterior.coords) * [sign, 1.0]
+        rel = pts - [y, mid]
+        top = rel[rel @ en > 0.5]
+        assert (top @ n).max() == pytest.approx(half, abs=0.05)
+        assert (rel @ n).max() <= half + 0.05  # не виходить за нервюру
