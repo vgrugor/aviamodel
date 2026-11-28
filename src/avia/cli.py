@@ -114,7 +114,7 @@ def _design(args: argparse.Namespace) -> int:
     print("  критерії:")
     for c in result.criteria:
         mark = "✅" if c.ok else "❌"
-        value = "так" if c.key == "spar" else f"{c.value:.3g}"
+        value = ("проходить" if c.ok else "не проходить") if c.key == "spar" else f"{c.value:.3g}"
         rng = "" if c.key == "spar" else f" (норма {c.describe_range()} {c.unit}".rstrip() + ")"
         print(f"    {mark} {c.title}: {value}{rng}")
     for sug in result.suggestions:
@@ -130,7 +130,9 @@ def _design(args: argparse.Namespace) -> int:
         warnings += part.warnings
         material = result.project.materials[part.material]
         assert isinstance(material, SheetMaterial)
-        split = split_for_sheet(part, material, spec.laser.bed, margin, min_web)
+        split = split_for_sheet(
+            part, material, spec.laser.bed, margin, min_web, project.settings.nesting.part_spacing
+        )
         n_split += len(split) > 1
         pieces += split
     sheets = nest(result.project, pieces)

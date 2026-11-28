@@ -23,7 +23,12 @@ def laid_out(example_dir):
     for part in asm.parts():
         m = project.materials[part.material]
         pieces += split_for_sheet(
-            part, m, project.spec.laser.bed, 3.0, project.settings.parts.min_web
+            part,
+            m,
+            project.spec.laser.bed,
+            3.0,
+            project.settings.parts.min_web,
+            project.settings.nesting.part_spacing,
         )
     return project, asm, pieces, nest(project, pieces)
 

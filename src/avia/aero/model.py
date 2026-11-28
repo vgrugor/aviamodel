@@ -154,6 +154,8 @@ class AeroResult:
     vv: float
     dihedral_effective_deg: float
     spiral_b: float
+    spiral_b_per_deg: float
+    """B на 1° ефективного поліедру: l_v / (b·CL). Потрібний поліедр = B_min / це."""
     cl_design: float
     alpha_design_deg: float
     """Кут кореневої хорди крила до потоку = кут установки крила (фюзеляж по потоку)."""

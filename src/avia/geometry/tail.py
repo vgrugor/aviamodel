@@ -70,6 +70,22 @@ class ControlSurfaceGeom:
     horn_at: float
     """Положення кабанчика вздовж шарніра (y або z)."""
     horn_arm: float
+    horn_base: float = 20.0
+    """Довжина основи кабанчика вздовж хорди руля, мм (≤ налаштування, ≤ ширини руля)."""
+
+
+def fit_horn_base(cs: ControlSurfaceGeom, gap: float, wanted: float, min_web: float) -> float:
+    """Найдовша основа кабанчика, що вміщується в руль біля кабанчика: від зазору й скосу
+    до задньої кромки мінус перемичка. Вузький руль (мала модель) — коротша основа."""
+    from shapely.geometry import LineString
+
+    line = LineString([(-1e5, cs.horn_at), (1e5, cs.horn_at)])
+    cut = cs.moving.intersection(line)
+    if cut.is_empty:
+        return wanted
+    te = cut.bounds[2]
+    start = cs.hinge_x + gap / 2 + cs.bevel + 2.0
+    return max(6.0, min(wanted, te - min_web - start))
 
 
 @dataclass(frozen=True)
@@ -202,10 +218,17 @@ def build_tail(project: Project, fg: FuselageGeometry) -> TailGeometry:
     # задній край прорізу кабанчика має бути вище за цю зону на min_web
     mw = project.settings.parts.min_web
     horn_t = _sheet(project, tm.horn).thickness.measured
-    slot_end = fin.hinge_x + ts.hinge_gap / 2 + fin.bevel + 2.0 + ts.horn_base_length - 2.0
+    rudder_base = min(
+        ts.horn_base_length, fin.moving.bounds[2] - fin.hinge_x - mw - fin.bevel - 2.0
+    )
+    rudder_base = max(6.0, rudder_base)
+    slot_end = fin.hinge_x + ts.hinge_gap / 2 + fin.bevel + 2.0 + rudder_base - 2.0
     zone_top = 2.0 + max(0.0, slot_end - (stab.hinge_x - ts.hinge_gap)) * tan_e
     rudder_horn_z = max(8.0, zone_top + mw + horn_t / 2 + 1.0)
     fin = ControlSurfaceGeom(**{**fin.__dict__, "moving": fin_moving, "horn_at": rudder_horn_z})
+    fin = ControlSurfaceGeom(
+        **{**fin.__dict__, "horn_base": fit_horn_base(fin, ts.hinge_gap, rudder_base, mw)}
+    )
 
     # шип кіля в паз стабілізатора — лише в межах нерухомої частини обох
     x0 = max(spec.tail.fin.x_le, spec.tail.stabilizer.x_le) + mw
@@ -216,6 +239,9 @@ def build_tail(project: Project, fg: FuselageGeometry) -> TailGeometry:
     # кабанчик руля висоти — знизу, зміщений від центру, щоб не заважати руль напрямку
     horn_y = 0.5 * float(fg.width(fg.x_end)) + 6.0
     stab = ControlSurfaceGeom(**{**stab.__dict__, "horn_at": horn_y})
+    stab = ControlSurfaceGeom(
+        **{**stab.__dict__, "horn_base": fit_horn_base(stab, ts.hinge_gap, ts.horn_base_length, mw)}
+    )
 
     # Z стабілізатора на шарнірі руля висоти (площадка йде під кутом установки)
     z0 = float(fg.top(fg.stab_x0))

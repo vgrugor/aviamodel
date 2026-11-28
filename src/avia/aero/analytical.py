@@ -126,6 +126,7 @@ class AnalyticalAero:
             vv=aircraft.fin.area * (aircraft.fin.x_ac - x_ac_w) / (pw.area * pw.span),
             dihedral_effective_deg=gamma,
             spiral_b=float(l_v / pw.span * gamma / cl_d),
+            spiral_b_per_deg=float(l_v / pw.span / cl_d),
             cl_design=cl_d,
             alpha_design_deg=float(i_w),
             htail_incidence_deg=float(i_t),

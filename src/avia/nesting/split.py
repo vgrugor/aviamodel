@@ -70,10 +70,18 @@ def _mark(text: str, piece: Polygon, x: float, y: float, side: float) -> list[np
 
 
 def split_for_sheet(
-    part: Part2D, material: SheetMaterial, bed: LaserBed, margin: float, min_web: float
+    part: Part2D,
+    material: SheetMaterial,
+    bed: LaserBed,
+    margin: float,
+    min_web: float,
+    spacing: float = 0.0,
 ) -> list[Part2D]:
+    """``spacing`` — відступ між деталями, який додає розкладка (``nesting.part_spacing``):
+    частина має вміститися в зону разом із ним."""
     W, H = usable_sheet(material, bed)
-    W, H = W - 2 * margin - material.laser.kerf, H - 2 * margin - material.laser.kerf
+    allowance = 2 * margin + material.laser.kerf + spacing
+    W, H = W - allowance, H - allowance
     rot = grain_rotation(part, material)
     rp = part.transformed(rotate_deg=rot)
     minx, miny, maxx, maxy = rp.outline.bounds

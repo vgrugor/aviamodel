@@ -63,7 +63,7 @@ def build_tail_parts(project: Project, tg: TailGeometry) -> list[Part2D]:
         # проріз під основу кабанчика в рулі
         cl = m.laser.fit_clearance
         a0 = cs.hinge_x + gap / 2 + cs.bevel + 2.0
-        a1 = a0 + ts.horn_base_length - 2.0  # шип кабанчика: від 2 до base-2
+        a1 = a0 + cs.horn_base - 2.0  # шип кабанчика: від 2 до base-2
         w = horn_m.thickness.measured + cl
         slot = box(a0 + 2.0, cs.horn_at - w / 2, a1, cs.horn_at + w / 2)
         warnings = []
@@ -136,7 +136,7 @@ def _clip_line(poly: Polygon, line: np.ndarray):
 def _horn(project: Project, cs: ControlSurfaceGeom, pid: str, m: SheetMaterial) -> Part2D:
     ts = project.settings.tail
     gap = ts.hinge_gap
-    base = ts.horn_base_length
+    base = cs.horn_base
     d = ts.horn_hole_diameter
     # шарнір — на a = -lead від початку основи; отвір над шарніром
     lead = gap / 2 + cs.bevel + 2.0

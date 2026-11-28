@@ -298,19 +298,35 @@ def correct(
 
     if "spiral_b" in failing:
         cr = failing["spiral_b"]
-        need_g = st.aero.dihedral_effective_deg * (cr.range.min or cr.value) / cr.value
+        # B лінійний за поліедром: B = Γ · l_v / (b·CL); при Γ = 0 відношення B/Γ не визначене
+        per_deg = st.aero.spiral_b_per_deg
+        need_g = (cr.range.min or 0.0) / per_deg if per_deg > 0 else float("nan")
         suggestions.append(
             f"{cr.title} {cr.value:.1f} < {cr.describe_range()}: потрібен ефективний поліедр ≈ "
             f"{need_g:.1f}° (зараз {st.aero.dihedral_effective_deg:.1f}°) — збільште V вух"
         )
     if "spar" in failing:
-        opts = propose_caps(project, st.assembly.wing, st.balance.mass)
-        if opts:
+        sp = st.spar
+        mw = project.settings.parts.min_web
+        strong = sp.min_margin >= 0 and (sp.min_web_margin is None or sp.min_web_margin >= 0)
+        if strong and not sp.fits:
+            # міцності досить — не вміщується по висоті профілю
             suggestions.append(
-                f"лонжерон не проходить: візьміть {opts[0][0]} (найлегша з тих, що проходять)"
+                f"лонжерон міцний (запас {sp.min_margin:+.0%}), але між пазами полиць у нервюрах "
+                f"лишається {sp.min_rib_web:.1f} мм < {mw:g}: збільште кінцеву хорду, візьміть "
+                "товщий профіль на законцівці або тоншу обшивку D-box"
             )
         else:
-            suggestions.append("лонжерон не проходить, і жодна рейка з materials не підходить")
+            opts = propose_caps(project, st.assembly.wing, st.balance.mass)
+            if opts:
+                suggestions.append(
+                    f"лонжерон не проходить: візьміть {opts[0][0]} (найлегша з тих, що проходять)"
+                )
+            else:
+                suggestions.append(
+                    "лонжерон не проходить, і жодна рейка з materials не підходить ні за міцністю, "
+                    "ні за висотою в нервюрах"
+                )
     if "ballast_fraction" in failing:
         suggestions.append(
             f"баласту {st.balance.ballast:.0f} г ({failing['ballast_fraction'].value:.0%}): "
