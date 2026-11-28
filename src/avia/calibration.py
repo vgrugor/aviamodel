@@ -26,6 +26,28 @@ from .parts2d.comb import TAB_WIDTH
 from .sizing import SizingResult
 
 
+def beam_foam_strength(
+    project: Project, t: float, span: float, width: float, load_g: float
+) -> tuple[float, bool]:
+    """Міцність піни на стиск з тесту балки (МПа) і чи мав би першим порватися скотч.
+
+    Три точки: M = P·L/4. Переріз — піна t×b і скотч знизу; нейтральна вісь і EI з
+    приведенням за модулями; руйнування — зминання верхнього шару піни: σ = E_f·ε_верх.
+    """
+    fs, tp = project.settings.foam, project.settings.tape
+    ef, et, tt, b = fs.modulus, tp.modulus, tp.thickness, width
+    m = load_g * 1e-3 * 9.80665 * span / 4
+    ea_f, ea_t = ef * t * b, et * tt * b
+    z_na = (ea_f * t / 2 + ea_t * (-tt / 2)) / (ea_f + ea_t)
+    ei = ef * (b * t**3 / 12 + t * b * (t / 2 - z_na) ** 2) + et * (
+        b * tt**3 / 12 + tt * b * (z_na + tt / 2) ** 2
+    )
+    eps_top = m * (t - z_na) / ei
+    eps_bot = m * (z_na + tt) / ei
+    tape_limit = tp.tensile_n_per_cm / (10 * tt) / et
+    return ef * eps_top, eps_bot > tape_limit
+
+
 @dataclass(frozen=True)
 class Comparison:
     item: str
@@ -187,6 +209,37 @@ def calibrate(project: Project, before: SizingResult) -> tuple[Project, Calibrat
                 )
             }
         )
+
+    # ---- тест балки → міцність піни на стиск
+    if cal.beam_tests:
+        found = []
+        for bt in cal.beam_tests:
+            m = materials.get(bt.material)
+            if not isinstance(m, SheetMaterial):
+                notes.append(f"тест балки: '{bt.material}' не листовий матеріал — пропущено")
+                continue
+            sigma, tape_broke = beam_foam_strength(
+                project, m.thickness.measured, bt.span, bt.width, bt.load
+            )
+            found.append(sigma)
+            if tape_broke:
+                notes.append(
+                    f"тест балки {bt.material}: за розрахунком скотч розірвався б раніше за піну — "
+                    "перевірте, що скотч знизу, і його міцність у settings.tape"
+                )
+        if found:
+            old = settings.structure.compressive_strength.get("foam", 0.0)
+            new = sum(found) / len(found)
+            comps.append(Comparison("міцність піни на стиск", old, new, "МПа"))
+            adj.append(Adjustment("міцність піни на стиск, МПа", old, new, "тест балки"))
+            strength = {**settings.structure.compressive_strength, "foam": new}
+            settings = settings.model_copy(
+                update={
+                    "structure": settings.structure.model_copy(
+                        update={"compressive_strength": strength}
+                    )
+                }
+            )
 
     # ---- польоти → поправка NP
     if cal.flight is not None:

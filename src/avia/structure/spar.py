@@ -20,7 +20,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..config import Project
-from ..config.models import SheetMaterial, StripMaterial
+from ..config.models import SheetMaterial, StripMaterial, WingConstruction
 from ..geometry import StripRole, WingGeometry
 
 G = 9.80665
@@ -57,6 +57,9 @@ class SparCheck:
     """Чи лишається в нервюрах між пазами полиць перемичка ≥ min_web."""
     min_rib_web: float
     warnings: tuple[str, ...]
+    approx: bool = False
+    """Наближена оцінка (foam_wrap): звіт це позначає."""
+    note: str = ""
 
     @property
     def ok(self) -> bool:
@@ -127,6 +130,10 @@ def check_spar(
     cap_material: str | None = None,
     shape: Callable[[np.ndarray], np.ndarray] | None = None,
 ) -> SparCheck:
+    if wing.construction is WingConstruction.foam_wrap and cap_material is None:
+        from .foam_box import check_foam_box
+
+        return check_foam_box(project, wing, mass_g, shape)
     s = project.settings
     st = s.structure
     cap_id = cap_material or project.spec.wing.materials.spar_cap

@@ -32,6 +32,31 @@ def horn_arm(arm_radius: float, servo_throw_deg: float, surface_throw_deg: float
     return travel / math.sin(math.radians(surface_throw_deg))
 
 
+def throw_for_arm(arm_radius: float, servo_throw_deg: float, arm: float) -> float:
+    """Кут руля, який дає плече кабанчика ``arm`` (обернена до ``horn_arm``)."""
+    travel = arm_radius * math.sin(math.radians(servo_throw_deg))
+    return math.degrees(math.asin(min(1.0, travel / arm)))
+
+
+def choose_horn_hole(
+    holes: list[float],
+    thickness: float,
+    arm_radius: float,
+    servo_throw_deg: float,
+    target_deg: float,
+) -> tuple[float, float, float]:
+    """(отвір, плече від осі шарніра, кут руля) для покупного кабанчика.
+
+    Плече = висота отвору над поверхнею + половина товщини (шарнір — на середині товщини).
+    Береться найдовше плече, що ще дає не менше потрібного кута (точніше керування, а
+    зайвий хід зріжуть кінцеві точки апаратури); якщо жоден не дає — найкоротше.
+    """
+    options = [(h, h + thickness / 2) for h in sorted(holes)]
+    ok = [(h, a, throw_for_arm(arm_radius, servo_throw_deg, a)) for h, a in options]
+    enough = [o for o in ok if o[2] >= target_deg - 1e-9]
+    return max(enough, key=lambda o: o[1]) if enough else min(ok, key=lambda o: o[1])
+
+
 def bevel_width(thickness: float, throw_deg: float) -> float:
     """Ширина V-скосу передньої кромки руля (по хорді) з кожного боку."""
     return 0.5 * thickness * math.tan(math.radians(throw_deg))
@@ -72,6 +97,10 @@ class ControlSurfaceGeom:
     horn_arm: float
     horn_base: float = 20.0
     """Довжина основи кабанчика вздовж хорди руля, мм (≤ налаштування, ≤ ширини руля)."""
+    horn_hole: float | None = None
+    """Покупний кабанчик: вибраний отвір (висота над поверхнею руля), мм."""
+    horn_throw: float | None = None
+    """Покупний кабанчик: кут руля, який дає вибраний отвір, градуси."""
 
 
 def fit_horn_base(cs: ControlSurfaceGeom, gap: float, wanted: float, min_web: float) -> float:
@@ -217,7 +246,8 @@ def build_tail(project: Project, fg: FuselageGeometry) -> TailGeometry:
     # кабанчик руля напрямку — над зоною, яку замітає піднятий руль висоти:
     # задній край прорізу кабанчика має бути вище за цю зону на min_web
     mw = project.settings.parts.min_web
-    horn_t = _sheet(project, tm.horn).thickness.measured
+    # товщина кабанчика: вирізного — з матеріалу; покупного — типова пластикова 1.5 мм
+    horn_t = _sheet(project, tm.horn).thickness.measured if tm.horn else 1.5
     rudder_base = min(
         ts.horn_base_length, fin.moving.bounds[2] - fin.hinge_x - mw - fin.bevel - 2.0
     )
@@ -242,6 +272,27 @@ def build_tail(project: Project, fg: FuselageGeometry) -> TailGeometry:
     stab = ControlSurfaceGeom(
         **{**stab.__dict__, "horn_base": fit_horn_base(stab, ts.hinge_gap, ts.horn_base_length, mw)}
     )
+
+    # покупний кабанчик: отвір замість розрахованого плеча
+    if spec.components.horn:
+        holes = project.components[spec.components.horn].holes
+        sv = project.settings.servo
+        chosen = []
+        for cs in (stab, fin):
+            hole, arm, throw = choose_horn_hole(
+                holes, cs.thickness, sv.arm_radius, sv.throw_deg, cs.throw_deg
+            )
+            if throw < cs.throw_deg - 0.5:
+                warnings.append(
+                    f"{cs.name}: найкоротший отвір кабанчика ({hole:g} мм) дає лише ±{throw:.0f}° "
+                    f"замість ±{cs.throw_deg:g}° — візьміть довшу качалку серво"
+                )
+            chosen.append(
+                ControlSurfaceGeom(
+                    **{**cs.__dict__, "horn_arm": arm, "horn_hole": hole, "horn_throw": throw}
+                )
+            )
+        stab, fin = chosen
 
     # Z стабілізатора на шарнірі руля висоти (площадка йде під кутом установки)
     z0 = float(fg.top(fg.stab_x0))

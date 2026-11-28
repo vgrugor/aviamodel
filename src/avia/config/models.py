@@ -108,6 +108,10 @@ class FoamSettings(Strict):
     """Мінімальна відстань стику стінки від стиків обшивки (корінь, злами), мм."""
     rib_min_height: Positive
     """Нервюра спереду зрізається, де її висота менша за це, мм."""
+    modulus: Positive
+    """Модуль пружності XPS, МПа (довідково; уточнюється тестом балки разом з міцністю)."""
+    shear_modulus: Positive
+    """Модуль зсуву XPS, МПа."""
 
 
 class TapeSettings(Strict):
@@ -119,6 +123,8 @@ class TapeSettings(Strict):
     """Розривне зусилля на 1 см ширини, Н."""
     overlap: NonNegative
     """Перехлест сусідніх смуг, мм."""
+    modulus: Positive
+    """Модуль пружності плівки скотчу, МПа."""
 
 
 class BuildSettings(Strict):
@@ -718,8 +724,21 @@ class FlightTrim(Strict):
     note: str | None = None
 
 
+class BeamTest(Strict):
+    """Тест балки: смуга листа зі скотчем знизу на двох опорах, вантаж у центрі до зламу."""
+
+    material: str
+    span: Positive
+    """Відстань між опорами, мм."""
+    width: Positive
+    """Ширина смуги, мм."""
+    load: Positive
+    """Вантаж у центрі, при якому балка зламалась, г."""
+
+
 class CalibrationFile(Strict):
     comb: list[CombResult] = []
+    beam_tests: list[BeamTest] = []
     weighed: list[Weighing] = []
     assemblies: list[AssemblyWeighing] = []
     model: ModelMeasurement | None = None

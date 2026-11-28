@@ -16,7 +16,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..config import Project
-from ..config.models import RodMaterial, SheetMaterial, StripMaterial
+from ..config.models import RodMaterial, SheetMaterial, StripMaterial, WingConstruction
 from ..geometry import FuselageGeometry, StripMember, TailGeometry, WingGeometry
 from ..parts2d import Part2D
 
@@ -121,6 +121,9 @@ def wing_items(
         mid = 0.5 * (m.start + m.end)
         items.append(MassItem(m.id, "wing", _strip_mass(project, m), _wing_to_model(mid, pl)))
 
+    if wing.construction is WingConstruction.foam_wrap:
+        return items + _foam_wing_items(project, wing, sheeting or [], pl)
+
     wm = project.spec.wing.materials
     sheet = project.materials[wm.sheeting]
     web = project.materials[wm.shear_web]
@@ -195,6 +198,30 @@ def wing_items(
                     estimate=True,
                 )
             )
+    return items
+
+
+def _foam_wing_items(
+    project: Project, wing: WingGeometry, parts: list[Part2D], pl: Placement
+) -> list[MassItem]:
+    """Крило foam_wrap: обгортальні обшивки (права/ліва) і стінка лонжерона — деталі."""
+    items = []
+    for q in parts:
+        if "-SKIN-" in q.id:
+            p = wing.panels[int(q.id[1]) - 1]
+            # центр мас обгортальної обшивки ≈ середина панелі, ~45% хорди на хорді
+            mid = p.le_point(0.5) + np.array([0.45 * p.chord(0.5), 0.0, 0.0])
+            x, y, z = _wing_to_model(mid, pl)
+            side = -1.0 if q.id.endswith("-L") else 1.0
+            items.append(MassItem(q.id, "wing", _sheet_mass(project, q), (x, side * mid[1], z)))
+        elif q.id.startswith("W-WEB"):
+            yc, zc = _centroid(q)
+            # X лінії стінки на розмаху |yc|
+            p = next(pp for pp in wing.panels if pp.y0 - 1e-9 <= abs(yc) <= pp.y1 + 1e-9)
+            t = p.t_of_y(abs(yc))
+            xw = p.x_le(t) + wing.spar_position * p.chord(t)
+            x, _, z = _wing_to_model(np.array([xw, abs(yc), zc]), pl)
+            items.append(MassItem(q.id, "wing", _sheet_mass(project, q), (x, yc, z)))
     return items
 
 
@@ -289,6 +316,33 @@ def component_items(project: Project, fg: FuselageGeometry, tg: TailGeometry) ->
         items.append(
             MassItem(f"C-SERVO{i + 1}", "components", comps[sid].mass, (xs, 0.0, z_mid(xs)))
         )
+    # покупні кабанчики (руль висоти й напрямку) і рамка серво
+    if spec.components.horn:
+        horn = comps[spec.components.horn]
+        stab_top = tg.stab_z_bottom + tg.stab.thickness
+        items.append(
+            MassItem(
+                "C-HORN-E",
+                "components",
+                horn.mass,
+                (tg.stab.hinge_x, tg.stab.horn_at, tg.stab_z_bottom - tg.stab.horn_arm / 2),
+            )
+        )
+        items.append(
+            MassItem(
+                "C-HORN-R",
+                "components",
+                horn.mass,
+                (
+                    tg.fin.hinge_x,
+                    -tg.fin.thickness / 2 - tg.fin.horn_arm / 2,
+                    stab_top + tg.fin.horn_at,
+                ),
+            )
+        )
+    if spec.components.servo_tray:
+        tray = comps[spec.components.servo_tray]
+        items.append(MassItem("C-SERVO-TRAY", "components", tray.mass, (xs, 0.0, z_mid(xs))))
     zones = {z.kind: z for z in fg.zones}
     for key, zone in (("receiver", "receiver"), ("battery", "battery")):
         c = comps[getattr(spec.components, key)]
@@ -320,21 +374,34 @@ def covering_and_glue(
     fus_parts: list[Part2D],
     wood: list[MassItem],
     pl: Placement,
+    sheeting: list[Part2D] | None = None,
 ) -> list[MassItem]:
+    """Обтяжка (built_up — термоплівка) або скотч на зовнішніх поверхнях (foam_wrap), і клей."""
     b = project.settings.build
-    g_per_mm2 = b.covering_g_per_dm2 / 1e4
+    foam = wing.construction is WingConstruction.foam_wrap
+    if foam:
+        tape = project.settings.tape
+        # смуги скотчу перехльостуються: на 1 мм² поверхні йде width/(width−overlap) мм² скотчу
+        coverage = tape.width / (tape.width - tape.overlap)
+        g_per_mm2 = tape.g_per_dm2 / 1e4 * coverage
+    else:
+        g_per_mm2 = b.covering_g_per_dm2 / 1e4
     items = []
 
-    # крило: обидві поверхні, обидві половини
+    # крило: built_up — обидві поверхні обох половин за планформою; foam_wrap — площа
+    # зовнішнього боку обгортальних обшивок (вона й обклеюється)
     area_w, moment = 0.0, np.zeros(3)
     for p in wing.panels:
         a = 0.5 * (p.chord0 + p.chord1) * (p.y1 - p.y0)
         c = p.le_point(0.5) + np.array([0.45 * p.chord(0.5), 0.0, 0.0])
         area_w += a
         moment += a * c
+    wing_area = 4 * area_w
+    if foam:
+        wing_area = sum(q.outline.area for q in sheeting or [] if "-SKIN-" in q.id)
     items.append(
         MassItem(
-            "COVER-WING", "covering", 4 * area_w * g_per_mm2, _wing_to_model(moment / area_w, pl)
+            "COVER-WING", "covering", wing_area * g_per_mm2, _wing_to_model(moment / area_w, pl)
         )
     )
 

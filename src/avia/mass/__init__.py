@@ -36,7 +36,7 @@ def mass_items(
         + fuselage_items(project, fg, fus_parts)
         + tail_items(project, fg, tg, tail_parts)
     )
-    extra = covering_and_glue(project, wing, fg, tg, fus_parts, wood, placement)
+    extra = covering_and_glue(project, wing, fg, tg, fus_parts, wood, placement, sheeting)
     return wood + extra + component_items(project, fg, tg)
 
 

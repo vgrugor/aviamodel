@@ -109,7 +109,16 @@ def _design(args: argparse.Namespace) -> int:
     )
     for cid, x in st.balance.positions.items():
         print(f"    {cid}: x = {x:.0f} мм")
+    tg = asm.tail
+    if tg.stab.horn_hole is not None:
+        for cs, name in ((tg.stab, "руль висоти"), (tg.fin, "руль напрямку")):
+            print(
+                f"  кабанчик ({name}): тяга в отвір {cs.horn_hole:g} мм → ±{cs.horn_throw:.0f}° "
+                f"(потрібно ±{cs.throw_deg:g}°)"
+            )
     print(f"  лонжерон {st.spar.material}: мін. запас {st.spar.min_margin:+.0%}")
+    if st.spar.approx:
+        print(f"    ⚠️ {st.spar.note}")
 
     print("  критерії:")
     for c in result.criteria:

@@ -50,7 +50,8 @@ def build_tail_parts(project: Project, tg: TailGeometry) -> list[Part2D]:
     tm = project.spec.tail.materials
     ts = project.settings.tail
     th = project.settings.parts.engrave_text_height
-    horn_m = _sheet(project, tm.horn)
+    # покупні кабанчик і рамка серво не вирізаються (задача foam 05/07)
+    horn_m = _sheet(project, tm.horn) if tm.horn else None
     parts: list[Part2D] = []
 
     def surface_parts(cs: ControlSurfaceGeom, fixed_id: str, moving_id: str, extra_fixed) -> None:
@@ -60,16 +61,19 @@ def build_tail_parts(project: Project, tg: TailGeometry) -> list[Part2D]:
         fixed = cs.fixed
         if extra_fixed is not None:
             fixed = extra_fixed(fixed)
-        # проріз під основу кабанчика в рулі
-        cl = m.laser.fit_clearance
-        a0 = cs.hinge_x + gap / 2 + cs.bevel + 2.0
-        a1 = a0 + cs.horn_base - 2.0  # шип кабанчика: від 2 до base-2
-        w = horn_m.thickness.measured + cl
-        slot = box(a0 + 2.0, cs.horn_at - w / 2, a1, cs.horn_at + w / 2)
         warnings = []
-        if not cs.moving.buffer(-project.settings.parts.min_web).contains(slot):
-            warnings.append(f"{moving_id}: проріз під кабанчик виходить за край руля")
-        moving = cs.moving.difference(slot)
+        moving = cs.moving
+        slot = box(0, 0, 0, 0)
+        if horn_m is not None:
+            # проріз під основу вирізного кабанчика в рулі (покупний — клеїться без прорізу)
+            cl = m.laser.fit_clearance
+            a0 = cs.hinge_x + gap / 2 + cs.bevel + 2.0
+            a1 = a0 + cs.horn_base - 2.0  # шип кабанчика: від 2 до base-2
+            w = horn_m.thickness.measured + cl
+            slot = box(a0 + 2.0, cs.horn_at - w / 2, a1, cs.horn_at + w / 2)
+            if not cs.moving.buffer(-project.settings.parts.min_web).contains(slot):
+                warnings.append(f"{moving_id}: проріз під кабанчик виходить за край руля")
+            moving = cs.moving.difference(slot)
         ticks_f = _inside(fixed, _hinge_ticks(cs, ts.hinge_pitch, cs.hinge_x - gap / 2, -1.0))
         ticks_m = _inside(moving, _hinge_ticks(cs, ts.hinge_pitch, cs.hinge_x + gap / 2, 1.0))
         lo, hi = cs.hinge_span
@@ -119,10 +123,11 @@ def build_tail_parts(project: Project, tg: TailGeometry) -> list[Part2D]:
         lambda p: unary_union([p, box(x0, -stab_t, x1, 0.01)]),
     )
 
-    for cs, pid in ((tg.stab, "T-HORN-E"), (tg.fin, "T-HORN-R")):
-        parts.append(_horn(project, cs, pid, horn_m))
-
-    parts.append(_servo_tray(project, tg))
+    if horn_m is not None:
+        for cs, pid in ((tg.stab, "T-HORN-E"), (tg.fin, "T-HORN-R")):
+            parts.append(_horn(project, cs, pid, horn_m))
+    if tm.servo_mount:
+        parts.append(_servo_tray(project, tg))
     return parts
 
 

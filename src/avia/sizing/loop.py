@@ -309,7 +309,16 @@ def correct(
         sp = st.spar
         mw = project.settings.parts.min_web
         strong = sp.min_margin >= 0 and (sp.min_web_margin is None or sp.min_web_margin >= 0)
-        if strong and not sp.fits:
+        if sp.approx:
+            n = project.settings.structure.load_factor
+            suggestions.append(
+                f"крило з XPS (наближено): запас {sp.min_margin:+.0%}"
+                + (f", стінка {sp.min_web_margin:+.0%}" if sp.min_web_margin is not None else "")
+                + f" при n = {n:g}. Для запуску з руки звичайно n = 3–4 "
+                "(settings → structure.load_factor); інакше — товщий профіль, ширша хорда "
+                "або ще шар скотчу вздовж розмаху. Уточніть міцність тестом балки"
+            )
+        elif strong and not sp.fits:
             # міцності досить — не вміщується по висоті профілю
             suggestions.append(
                 f"лонжерон міцний (запас {sp.min_margin:+.0%}), але між пазами полиць у нервюрах "

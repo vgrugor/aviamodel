@@ -81,3 +81,29 @@ def make_foam_project(d: Path, span: float = 800.0) -> Path:
     }
     p.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
     return p
+
+
+HORN = {"id": "horn-std", "kind": "horn", "mass": 1.0, "holes": [10, 13, 16]}
+TRAY = {"id": "tray-std", "kind": "servo_tray", "mass": 3.0}
+
+
+def use_purchased_horns(d: Path) -> None:
+    """Кабанчики й рамка серво — покупні компоненти замість вирізних деталей."""
+    c = d / "components.yaml"
+    cd = yaml.safe_load(c.read_text(encoding="utf-8"))
+    cd["components"] += [HORN, TRAY]
+    c.write_text(yaml.safe_dump(cd, allow_unicode=True), encoding="utf-8")
+    p = d / "project.yaml"
+    data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    data["tail"]["materials"].pop("horn", None)
+    data["tail"]["materials"].pop("servo_mount", None)
+    data["components"]["horn"] = "horn-std"
+    data["components"]["servo_tray"] = "tray-std"
+    p.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+
+
+def set_airfoil(d: Path, name: str) -> None:
+    p = d / "project.yaml"
+    data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    data["wing"]["root_airfoil"] = name
+    p.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")

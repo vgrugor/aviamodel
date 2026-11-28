@@ -10,6 +10,7 @@ import numpy as np
 from ..aero import AircraftAero, Fin, LiftingLine, LiftingSurface, SectionAero, Station
 from ..airfoil import Airfoil, AirfoilLibrary, PolarRequest, compute_polar
 from ..config import Project
+from ..config.models import WingConstruction
 from ..geometry import (
     FuselageGeometry,
     TailGeometry,
@@ -75,6 +76,10 @@ def assemble(
     ribs = [r for r in built if r.quantity > 0]
     notes = tuple(w for r in built if r.quantity == 0 for w in r.warnings)
     sheeting = build_sheeting_parts(project, wing)
+    if wing.construction is WingConstruction.foam_wrap:
+        from ..parts2d.spar_web import build_spar_web_parts
+
+        sheeting = sheeting + build_spar_web_parts(project, wing)
     fg = build_fuselage(project, library.get(project.spec.wing.root_airfoil), wing_inc, stab_inc)
     fparts = build_fuselage_parts(project, fg)
     tg = build_tail(project, fg)

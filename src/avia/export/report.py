@@ -271,16 +271,34 @@ def write_report(out: Path, data: ReportData) -> Path:
     sp = st.spar
     add('<h2 id="strength">Міцність лонжерона</h2>')
     verdict = '<span class="ok">✅</span>' if sp.ok else '<span class="bad">❌</span>'
-    add(
-        f"<p>{verdict} Полиці <code>{e(sp.material)}</code>, перевантаження n = {sp.load_factor:g}, "
-        f"підйомна сила {_num(sp.lift)} Н, коефіцієнт безпеки {r.project.settings.structure.safety_factor:g}. "
-        f"Мінімальний запас <b>{sp.min_margin:+.0%}</b> на y = {sp.min_margin_y:.0f} мм; "
-        f"перемичка нервюр між пазами {sp.min_rib_web:.1f} мм"
-        + (f"; стінка {sp.min_web_margin:+.0%}" if sp.min_web_margin is not None else "")
-        + ".</p>"
+    if sp.approx:
+        add(
+            f"<p>{verdict} Крило «{e(sp.material)}» як коробка: обшивка + скотч + стінка. "
+            f"Перевантаження n = {sp.load_factor:g}, підйомна сила {_num(sp.lift)} Н, "
+            f"коефіцієнт безпеки {r.project.settings.structure.safety_factor:g}. "
+            f"Мінімальний запас <b>{sp.min_margin:+.0%}</b> на y = {sp.min_margin_y:.0f} мм"
+            + (
+                f"; стінка на зсув {sp.min_web_margin:+.0%}"
+                if sp.min_web_margin is not None
+                else ""
+            )
+            + f'.</p><p class="sub">⚠️ {e(sp.note)}.</p>'
+        )
+    else:
+        add(
+            f"<p>{verdict} Полиці <code>{e(sp.material)}</code>, перевантаження n = {sp.load_factor:g}, "
+            f"підйомна сила {_num(sp.lift)} Н, коефіцієнт безпеки {r.project.settings.structure.safety_factor:g}. "
+            f"Мінімальний запас <b>{sp.min_margin:+.0%}</b> на y = {sp.min_margin_y:.0f} мм; "
+            f"перемичка нервюр між пазами {sp.min_rib_web:.1f} мм"
+            + (f"; стінка {sp.min_web_margin:+.0%}" if sp.min_web_margin is not None else "")
+            + ".</p>"
+        )
+    cap = r.project.materials.get(sp.material)
+    strength = (
+        None
+        if cap is None
+        else r.project.settings.structure.compressive_strength.get(cap.kind.value)
     )
-    cap_kind = r.project.materials[sp.material].kind.value
-    strength = r.project.settings.structure.compressive_strength.get(cap_kind)
     if strength and len(sp.stations) > 1:
         allow = strength / r.project.settings.structure.safety_factor
         add(_stress_chart([s.y for s in sp.stations], [s.stress for s in sp.stations], allow))
@@ -361,10 +379,20 @@ def write_report(out: Path, data: ReportData) -> Path:
         )
     )
     rods = ", ".join(f"{e(p.id)} {p.length:.0f} мм" for p in asm.tail.pushrods)
-    add(
-        f'<p class="sub">Тяги: {rods}. Плече кабанчика: руль висоти {asm.tail.stab.horn_arm:.1f} мм, '
-        f"руль напрямку {asm.tail.fin.horn_arm:.1f} мм.</p>"
-    )
+    tg = asm.tail
+    if tg.stab.horn_hole is not None:
+        horns = (
+            f"Покупні кабанчики: тягу руля висоти — в отвір <b>{tg.stab.horn_hole:g} мм</b> "
+            f"(±{tg.stab.horn_throw:.0f}°, потрібно ±{tg.stab.throw_deg:g}°), руля напрямку — в отвір "
+            f"<b>{tg.fin.horn_hole:g} мм</b> (±{tg.fin.horn_throw:.0f}°, потрібно ±{tg.fin.throw_deg:g}°). "
+            "Зайвий хід зріжте кінцевими точками на апаратурі."
+        )
+    else:
+        horns = (
+            f"Плече кабанчика: руль висоти {tg.stab.horn_arm:.1f} мм, "
+            f"руль напрямку {tg.fin.horn_arm:.1f} мм."
+        )
+    add(f'<p class="sub">Тяги: {rods}. {horns}</p>')
 
     # ---- виробництво
     add('<h2 id="production">Виробництво</h2>')
