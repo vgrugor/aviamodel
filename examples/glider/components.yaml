@@ -1,0 +1,17 @@
+# Покупні компоненти. mass — реальна маса, г (зважте свої). size — габарит, мм.
+components:
+  - id: servo-9g
+    name: "Мікросерво 9 г"
+    kind: servo
+    mass: 9.0
+    size: {x: 23, y: 12, z: 22}
+  - id: rx-4ch
+    name: "Приймач 4 канали"
+    kind: receiver
+    mass: 5.0
+    size: {x: 30, y: 20, z: 8}
+  - id: nimh-4xaaa
+    name: "NiMH 4×AAA 4.8 В"
+    kind: battery
+    mass: 48.0
+    size: {x: 45, y: 40, z: 10}

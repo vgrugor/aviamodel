@@ -1,0 +1,489 @@
+"""Схеми вхідних файлів: project.yaml, settings.yaml, materials.yaml, components.yaml.
+
+Одиниці: мм, г, градуси (поля з суфіксом ``_deg``), густина в кг/м³.
+Координати: X назад, Y праворуч, Z вгору; початок у передній кромці кореневої нервюри.
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+Positive = Annotated[float, Field(gt=0)]
+NonNegative = Annotated[float, Field(ge=0)]
+Fraction = Annotated[float, Field(ge=0, le=1)]
+
+
+class Strict(BaseModel):
+    """База для всіх схем: невідомі поля є помилкою (ловить описки в YAML)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+# --------------------------------------------------------------------------- settings
+
+
+class Range(Strict):
+    min: float | None = None
+    max: float | None = None
+
+    @model_validator(mode="after")
+    def _ordered(self) -> Range:
+        if self.min is not None and self.max is not None and self.min > self.max:
+            raise ValueError(f"min ({self.min}) більший за max ({self.max})")
+        return self
+
+
+class WingSettings(Strict):
+    rib_pitch_max: Positive
+    """Максимальна відстань між сусідніми нервюрами (уздовж панелі), мм."""
+    spar_position: Annotated[float, Field(gt=0.1, lt=0.6)]
+    """Положення лонжерона, частка хорди від передньої кромки."""
+    dihedral_brace_length: Positive
+    """Довжина накладки V з кожного боку стику, мм."""
+
+
+class PartsSettings(Strict):
+    min_web: Positive
+    """Мінімальна ширина перемички між вирізами, мм."""
+    engrave_text_height: Positive
+    lightening_holes: bool
+    jig_tab_width: Positive
+    """Ширина стапельної ніжки, мм."""
+    jig_tab_neck: Annotated[float, Field(gt=0, le=1)]
+    """Ширина перешийка ніжки як частка її ширини (там вона відламується)."""
+    jig_clearance: NonNegative
+    """Зазор між найнижчою точкою нервюр панелі й площиною стапеля, мм."""
+
+
+class FuselageSettings(Strict):
+    ballast_bay_length: Positive
+    servo_bay_length: Positive
+    former_pitch_max: Positive
+    former_min_inner_width: Positive
+    former_rim: Positive
+    former_tab_fraction: Annotated[float, Field(gt=0, lt=1)]
+    dowel_diameter: Positive
+    dowel_offset: Positive
+    dowel_drop: Positive
+
+
+class BuildSettings(Strict):
+    glue_factor: Fraction
+    """Маса клею як частка маси дерев'яних деталей."""
+    covering_g_per_dm2: NonNegative
+    """Поверхнева густина обтяжки, г/дм²."""
+
+
+class StructureSettings(Strict):
+    load_factor: Positive
+    """Розрахункове перевантаження n."""
+    safety_factor: Annotated[float, Field(ge=1)]
+
+
+class SizingSettings(Strict):
+    max_iterations: Annotated[int, Field(ge=1)]
+    mass_tolerance: Positive
+    """Збіжність ітерацій маси, г."""
+
+
+class CriteriaSettings(Strict):
+    static_margin: Range
+    """Статичний запас, частка САХ."""
+    vh: Range
+    vv: Range
+    spiral_b: Range
+    wing_loading: Range
+    """Навантаження на крило, г/дм²."""
+    stall_speed: Range
+    """Швидкість зриву, м/с."""
+    ballast_fraction: Range
+    """Частка баласту в загальній масі."""
+
+
+class CombSettings(Strict):
+    delta: Positive
+    """Пази гребінки від t − delta до t + delta, мм."""
+    step: Positive
+
+
+class NestingSettings(Strict):
+    part_spacing: NonNegative
+    sheet_margin: NonNegative
+
+
+class AeroSettings(Strict):
+    ncrit: Positive
+    """Критерій переходу e^N для XFOIL (9 — звичайні умови, 5–7 — турбулентне повітря)."""
+    alpha_min: float
+    alpha_max: float
+    alpha_step: Positive
+    """Діапазон і крок кута атаки для поляр, градуси."""
+    air_density: Positive
+    """кг/м³."""
+    eta_h: Annotated[float, Field(gt=0, le=1.2)]
+    """Відношення швидкісного напору на оперенні до набігаючого."""
+    cd0_extra: NonNegative
+    """Шкідливий опір (фюзеляж, оперення, вузли), віднесений до площі крила."""
+    cl_margin: Annotated[float, Field(gt=0, lt=1)]
+    """Розрахунковий CL не більший за цю частку CLmax крила."""
+
+    @model_validator(mode="after")
+    def _range(self) -> AeroSettings:
+        if not self.alpha_min < 0 < self.alpha_max:
+            raise ValueError("діапазон alpha_min..alpha_max має містити 0")
+        return self
+
+
+class Settings(Strict):
+    wing: WingSettings
+    aero: AeroSettings
+    parts: PartsSettings
+    fuselage: FuselageSettings
+    build: BuildSettings
+    structure: StructureSettings
+    sizing: SizingSettings
+    criteria: CriteriaSettings
+    comb: CombSettings
+    nesting: NestingSettings
+
+
+# -------------------------------------------------------------------------- materials
+
+
+class MaterialKind(StrEnum):
+    balsa = "balsa"
+    plywood = "plywood"
+    foam = "foam"
+    pine = "pine"
+    basswood = "basswood"
+    carbon = "carbon"
+    steel = "steel"
+    other = "other"
+
+
+class Thickness(Strict):
+    nominal: Positive
+    measured: Positive
+    """Виміряна товщина; саме вона йде в розрахунок пазів."""
+
+    @model_validator(mode="after")
+    def _plausible(self) -> Thickness:
+        if abs(self.measured - self.nominal) > 0.25 * self.nominal:
+            raise ValueError(
+                f"виміряна товщина {self.measured} відрізняється від номінальної "
+                f"{self.nominal} більш ніж на 25% — перевірте вимір"
+            )
+        return self
+
+
+class SheetSize(Strict):
+    length: Positive
+    width: Positive
+
+
+class LaserParams(Strict):
+    kerf: NonNegative
+    """Ширина пропилу, мм."""
+    fit_clearance: float
+    """Додаток до виміряної товщини для ширини паза, мм; від'ємний дає натяг."""
+
+
+class _MaterialBase(Strict):
+    id: Annotated[str, Field(min_length=1)]
+    name: str | None = None
+    kind: MaterialKind
+    density: Positive
+    """кг/м³."""
+
+
+class SheetMaterial(_MaterialBase):
+    """Лист, з якого лазер вирізає деталі."""
+
+    stock: Literal["sheet"]
+    thickness: Thickness
+    size: SheetSize
+    grain: Literal["length", "width", "none"]
+    """Напрямок волокон відносно листа."""
+    laser: LaserParams
+
+
+class StripSection(Strict):
+    width: Positive
+    height: Positive
+
+
+class StripMaterial(_MaterialBase):
+    """Рейка постійного перерізу; лазером не ріжеться (ADR-0006)."""
+
+    stock: Literal["strip"]
+    section: StripSection
+    length: Positive
+
+
+class RodMaterial(_MaterialBase):
+    """Круглий пруток (карбон, дріт, буковий штир)."""
+
+    stock: Literal["rod"]
+    diameter: Positive
+    length: Positive
+
+
+Material = Annotated[SheetMaterial | StripMaterial | RodMaterial, Field(discriminator="stock")]
+
+
+class MaterialsFile(Strict):
+    materials: list[Material]
+
+
+# ------------------------------------------------------------------------- components
+
+
+class ComponentKind(StrEnum):
+    servo = "servo"
+    receiver = "receiver"
+    battery = "battery"
+    switch = "switch"
+    other = "other"
+
+
+class Size3(Strict):
+    x: Positive
+    y: Positive
+    z: Positive
+
+
+class Component(Strict):
+    id: Annotated[str, Field(min_length=1)]
+    name: str | None = None
+    kind: ComponentKind
+    mass: Positive
+    """Реальна маса, г."""
+    size: Size3 | None = None
+
+
+class ComponentsFile(Strict):
+    components: list[Component]
+
+
+# ---------------------------------------------------------------------------- project
+
+
+class ModelType(StrEnum):
+    glider = "glider"
+    electric = "electric"
+
+
+class MotorPosition(StrEnum):
+    none = "none"
+    tractor = "tractor"
+    pusher = "pusher"
+
+
+class WingPosition(StrEnum):
+    high = "high"
+    mid = "mid"
+    low = "low"
+    parasol = "parasol"
+
+
+class TailType(StrEnum):
+    conventional = "conventional"
+    t_tail = "t_tail"
+    v_tail = "v_tail"
+    twin_boom = "twin_boom"
+
+
+class Layout(Strict):
+    motor: MotorPosition
+    wing_position: WingPosition
+    tail: TailType
+
+
+class LaserBed(Strict):
+    x: Positive
+    y: Positive
+
+
+class Laser(Strict):
+    bed: LaserBed
+
+
+class ProjectFiles(Strict):
+    """Шляхи відносно project.yaml."""
+
+    materials: str = "materials.yaml"
+    components: str = "components.yaml"
+    airfoils: str = "airfoils"
+    """Тека з власними .dat; перекриває вбудовані профілі з тією самою назвою."""
+    settings: str | None = "settings.yaml"
+    """Перевизначення вбудованих налаштувань; якщо файлу немає, беруться вбудовані."""
+
+
+class WingPanel(Strict):
+    length: Positive
+    """Довжина панелі по розмаху (проєкція на Y), мм."""
+    tip_chord: Positive
+    sweep_deg: Annotated[float, Field(ge=-45, le=45)] = 0.0
+    """Стрілоподібність за лінією 25% хорди."""
+    dihedral_deg: Annotated[float, Field(ge=-15, le=30)] = 0.0
+    twist_deg: Annotated[float, Field(ge=-10, le=10)] = 0.0
+    """Закрутка на кінці панелі відносно кореня крила; вісь — задня кромка."""
+    tip_airfoil: str | None = None
+    """Профіль на кінці панелі; якщо не задано, такий самий, як на її початку."""
+
+
+class WingMaterials(Strict):
+    rib: str
+    heavy_rib: str
+    spar_cap: str
+    shear_web: str
+    leading_edge: str
+    trailing_edge: str
+    sheeting: str
+    dihedral_brace: str
+
+
+class Wing(Strict):
+    root_chord: Positive
+    root_airfoil: Annotated[str, Field(min_length=1)]
+    panels: Annotated[list[WingPanel], Field(min_length=1, max_length=3)]
+    materials: WingMaterials
+
+
+class FuselageMaterials(Strict):
+    side: str
+    former: str
+    doubler: str
+    bottom: str
+    deck: str
+    """Верхня палуба позаду крила й люк спереду."""
+
+
+class SidePoint(Strict):
+    x: float
+    """X від передньої кромки кореня крила, мм (ніс — від'ємний)."""
+    top: float
+    bottom: float
+    """Z верху й низу борту відносно осі фюзеляжу, мм."""
+
+    @model_validator(mode="after")
+    def _order(self) -> SidePoint:
+        if self.top <= self.bottom:
+            raise ValueError(f"top ({self.top}) має бути вище за bottom ({self.bottom})")
+        return self
+
+
+class PlanPoint(Strict):
+    x: float
+    width: Positive
+    """Зовнішня ширина фюзеляжу, мм."""
+
+
+def _increasing_x(points: list, name: str) -> None:
+    xs = [p.x for p in points]
+    if any(b <= a for a, b in zip(xs, xs[1:], strict=False)):
+        raise ValueError(f"{name}: x має строго зростати")
+
+
+class Fuselage(Strict):
+    """Коробчастий фюзеляж: бічний профіль і ширина в плані по X (лінійно між точками).
+
+    Перша точка — ніс, остання — кінець фюзеляжу; обидва списки мають ті самі крайні X.
+    """
+
+    side: Annotated[list[SidePoint], Field(min_length=2)]
+    plan: Annotated[list[PlanPoint], Field(min_length=2)]
+    materials: FuselageMaterials
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Fuselage:
+        _increasing_x(self.side, "fuselage.side")
+        _increasing_x(self.plan, "fuselage.plan")
+        if (self.side[0].x, self.side[-1].x) != (self.plan[0].x, self.plan[-1].x):
+            raise ValueError(
+                "fuselage.side і fuselage.plan мають починатися й закінчуватися на тих самих x"
+            )
+        if not self.side[0].x < 0 < self.side[-1].x:
+            raise ValueError("ніс фюзеляжу має бути попереду крила (x < 0), а кінець — позаду")
+        return self
+
+
+class Surface(Strict):
+    """Плоска несуча поверхня оперення (половина задається симетрично)."""
+
+    x_le: float
+    """X передньої кромки кореня, мм."""
+    root_chord: Positive
+    tip_chord: Positive
+    span: Positive
+    """Для стабілізатора — повний розмах; для кіля — висота."""
+    sweep_deg: Annotated[float, Field(ge=0, le=60)] = 0.0
+    """Стрілоподібність передньої кромки."""
+
+
+class TailMaterials(Strict):
+    stabilizer: str
+    fin: str
+    horn: str
+    servo_mount: str
+    pushrod: str
+
+
+class Tail(Strict):
+    stabilizer: Surface
+    fin: Surface
+    materials: TailMaterials
+
+
+class ComponentRefs(Strict):
+    servos: Annotated[list[str], Field(min_length=1)]
+    receiver: str
+    battery: str
+
+
+class ProjectSpec(Strict):
+    """Вміст project.yaml."""
+
+    name: Annotated[str, Field(min_length=1)]
+    type: ModelType
+    preset: Literal["thermal"] = "thermal"
+    span: Positive
+    """Повний розмах, мм."""
+    layout: Layout
+    laser: Laser
+    files: ProjectFiles = ProjectFiles()
+    wing: Wing
+    fuselage: Fuselage
+    tail: Tail
+    components: ComponentRefs
+
+    @model_validator(mode="after")
+    def _mvp_scope(self) -> ProjectSpec:
+        unsupported = []
+        if self.type is not ModelType.glider:
+            unsupported.append(f"type: {self.type} (поки лише glider)")
+        if self.layout.motor is not MotorPosition.none:
+            unsupported.append(f"layout.motor: {self.layout.motor} (поки лише none)")
+        if self.layout.wing_position is not WingPosition.high:
+            unsupported.append(
+                f"layout.wing_position: {self.layout.wing_position} (поки лише high)"
+            )
+        if self.layout.tail is not TailType.conventional:
+            unsupported.append(f"layout.tail: {self.layout.tail} (поки лише conventional)")
+        if unsupported:
+            raise ValueError("ще не підтримується: " + "; ".join(unsupported))
+        return self
+
+    @model_validator(mode="after")
+    def _panels_fill_half_span(self) -> ProjectSpec:
+        half = self.span / 2
+        total = sum(p.length for p in self.wing.panels)
+        if abs(total - half) > 0.5:
+            raise ValueError(
+                f"сума wing.panels[].length = {total:g} мм, а має дорівнювати "
+                f"половині розмаху {half:g} мм"
+            )
+        return self

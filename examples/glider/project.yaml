@@ -1,0 +1,73 @@
+# Приклад: RC-планер 1.5 м, 2 канали, термічний пресет.
+# Одиниці: мм, г, градуси. Осі: X назад, Y праворуч, Z вгору;
+# початок — передня кромка кореневої нервюри. Описується права половина крила.
+
+name: "Планер 1500"
+type: glider
+preset: thermal
+span: 1500
+
+layout:
+  motor: none
+  wing_position: high
+  tail: conventional
+
+laser:
+  bed: {x: 600, y: 400}
+
+files:
+  materials: materials.yaml
+  components: components.yaml
+  settings: settings.yaml        # необов'язково; без файлу беруться вбудовані
+
+wing:
+  root_chord: 180
+  root_airfoil: ag35
+  panels:
+    - {length: 450, tip_chord: 170, dihedral_deg: 2}                     # центроплан
+    - {length: 300, tip_chord: 110, dihedral_deg: 10, twist_deg: -2}     # вухо
+  materials:
+    rib: balsa-2
+    heavy_rib: ply-1.5
+    spar_cap: pine-5x3
+    shear_web: balsa-1.5
+    leading_edge: balsa-sq-6
+    trailing_edge: balsa-te-20x5
+    sheeting: balsa-1.5
+    dihedral_brace: ply-1.5
+
+fuselage:
+  # бічний профіль: X від ПК кореня крила; top/bottom — Z відносно осі фюзеляжу
+  side:
+    - {x: -280, top: 14, bottom: -20}
+    - {x: -150, top: 18, bottom: -32}
+    - {x: 0,    top: 18, bottom: -32}
+    - {x: 200,  top: 16, bottom: -26}
+    - {x: 860,  top: 6,  bottom: -6}
+  # зовнішня ширина в плані
+  plan:
+    - {x: -280, width: 34}
+    - {x: -100, width: 42}
+    - {x: 200,  width: 42}
+    - {x: 860,  width: 12}
+  materials:
+    side: balsa-3
+    former: ply-3
+    doubler: ply-1.5
+    bottom: balsa-3
+    deck: balsa-1.5
+
+tail:
+  stabilizer: {x_le: 720, root_chord: 110, tip_chord: 80, span: 400, sweep_deg: 5}
+  fin: {x_le: 740, root_chord: 120, tip_chord: 70, span: 150, sweep_deg: 25}
+  materials:
+    stabilizer: balsa-3
+    fin: balsa-3
+    horn: ply-1.5
+    servo_mount: ply-3
+    pushrod: carbon-rod-2
+
+components:
+  servos: [servo-9g, servo-9g]
+  receiver: rx-4ch
+  battery: nimh-4xaaa

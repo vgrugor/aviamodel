@@ -1,0 +1,38 @@
+[project]
+name = "avia"
+version = "0.1.0"
+description = "Проєктування авіамоделей, які літають: розрахунок і DXF для лазера"
+requires-python = ">=3.12"
+dependencies = [
+    "ezdxf>=1.4.5",
+    "numpy>=2.5.5",
+    "pydantic>=2.9",
+    "pyyaml>=6.0",
+    "scipy>=1.18.1",
+    "shapely>=2.2.0",
+]
+
+[project.scripts]
+avia = "avia.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.8"]
+
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]
+markers = [
+    "xfoil: потребує встановленого XFOIL (інакше пропускається)",
+    "avl: потребує AVL як еталона (інакше пропускається)",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

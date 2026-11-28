@@ -1,0 +1,76 @@
+# Матеріали в наявності. Виміряну товщину заміряйте штангенциркулем у кількох місцях.
+# density — кг/м³; kerf і fit_clearance — мм, уточнюються гребінкою.
+materials:
+  - id: balsa-1.5
+    name: "Бальза 1.5 мм"
+    kind: balsa
+    density: 140
+    stock: sheet
+    thickness: {nominal: 1.5, measured: 1.55}
+    size: {length: 1000, width: 100}
+    grain: length
+    laser: {kerf: 0.12, fit_clearance: 0.05}
+  - id: balsa-2
+    name: "Бальза 2 мм"
+    kind: balsa
+    density: 150
+    stock: sheet
+    thickness: {nominal: 2.0, measured: 2.05}
+    size: {length: 1000, width: 100}
+    grain: length
+    laser: {kerf: 0.12, fit_clearance: 0.05}
+  - id: balsa-3
+    name: "Бальза 3 мм"
+    kind: balsa
+    density: 160
+    stock: sheet
+    thickness: {nominal: 3.0, measured: 3.1}
+    size: {length: 1000, width: 100}
+    grain: length
+    laser: {kerf: 0.14, fit_clearance: 0.05}
+  - id: ply-1.5
+    name: "Фанера березова 1.5 мм"
+    kind: plywood
+    density: 680
+    stock: sheet
+    thickness: {nominal: 1.5, measured: 1.45}
+    size: {length: 600, width: 300}
+    grain: none
+    laser: {kerf: 0.10, fit_clearance: 0.00}
+  - id: ply-3
+    name: "Фанера березова 3 мм"
+    kind: plywood
+    density: 680
+    stock: sheet
+    thickness: {nominal: 3.0, measured: 2.9}
+    size: {length: 600, width: 300}
+    grain: none
+    laser: {kerf: 0.12, fit_clearance: 0.00}
+  - id: pine-5x3
+    name: "Сосна 5×3"
+    kind: pine
+    density: 500
+    stock: strip
+    section: {width: 5, height: 3}
+    length: 1000
+  - id: balsa-sq-6
+    name: "Бальза квадрат 6×6"
+    kind: balsa
+    density: 150
+    stock: strip
+    section: {width: 6, height: 6}
+    length: 1000
+  - id: balsa-te-20x5
+    name: "Бальза задня кромка 20×5"
+    kind: balsa
+    density: 150
+    stock: strip
+    section: {width: 20, height: 5}
+    length: 1000
+  - id: carbon-rod-2
+    name: "Карбоновий пруток 2 мм"
+    kind: carbon
+    density: 1550
+    stock: rod
+    diameter: 2
+    length: 1000

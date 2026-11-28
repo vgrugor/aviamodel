@@ -1,0 +1,70 @@
+"""Плоска деталь (Part2D) і компенсація пропилу.
+
+Геометрія деталі завжди номінальна (як має вийти після різу). Компенсація kerf
+застосовується лише на виході до DXF (ADR-0007): буфер +kerf/2 розширює зовнішній
+контур і водночас звужує всі отвори й пази на kerf/2.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+from numpy.typing import NDArray
+from shapely import affinity
+from shapely.geometry import Polygon
+from shapely.geometry.base import BaseGeometry
+
+Polyline = NDArray[np.float64]
+
+KERF_QUAD_SEGS = 8
+"""Сегментів на чверть кола при заокругленні опуклих кутів траєкторії."""
+
+
+@dataclass(frozen=True)
+class Part2D:
+    id: str
+    material: str
+    """id матеріалу з materials.yaml."""
+    outline: Polygon
+    """Номінальний контур у системі деталі, мм; отвори — interiors."""
+    engrave: tuple[Polyline, ...] = ()
+    """Відкриті ламані для гравіювання."""
+    grain_deg: float | None = 0.0
+    """Потрібний напрямок волокон у системі деталі (0 — уздовж X); None — байдуже."""
+    warnings: tuple[str, ...] = field(default=())
+    quantity: int = 1
+    """Скільки однакових деталей вирізати."""
+
+    def __post_init__(self) -> None:
+        if not self.outline.is_valid or self.outline.is_empty:
+            raise ValueError(f"деталь {self.id}: некоректний контур")
+
+    def cut_outline(self, kerf: float) -> Polygon:
+        """Траєкторія лазера: номінальний контур, компенсований на kerf/2."""
+        if kerf == 0:
+            return self.outline
+        geom = self.outline.buffer(kerf / 2, join_style="round", quad_segs=KERF_QUAD_SEGS)
+        return _single_polygon(geom, self.id)
+
+    def transformed(self, dx: float = 0.0, dy: float = 0.0, rotate_deg: float = 0.0) -> Part2D:
+        """Поворот навколо початку координат деталі, потім зсув."""
+
+        def tf(g: BaseGeometry) -> BaseGeometry:
+            if rotate_deg:
+                g = affinity.rotate(g, rotate_deg, origin=(0, 0))
+            return affinity.translate(g, dx, dy)
+
+        c, s = np.cos(np.radians(rotate_deg)), np.sin(np.radians(rotate_deg))
+        rot = np.array([[c, -s], [s, c]])
+        engrave = tuple(p @ rot.T + [dx, dy] for p in self.engrave)
+        grain = None if self.grain_deg is None else (self.grain_deg + rotate_deg) % 180
+        return Part2D(
+            self.id, self.material, tf(self.outline), engrave, grain, self.warnings, self.quantity
+        )
+
+
+def _single_polygon(geom: BaseGeometry, part_id: str) -> Polygon:
+    if isinstance(geom, Polygon):
+        return geom
+    raise ValueError(f"деталь {part_id}: після компенсації пропилу контур розпався")
