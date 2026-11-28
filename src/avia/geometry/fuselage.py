@@ -251,7 +251,10 @@ def build_fuselage(
     formers = []
     for i, (kind, xx) in enumerate(stations):
         in_wing_x = 0.0 <= xx <= chord
-        z_top = float(np.interp(xx, x, top_edge)) - (0.0 if in_wing_x else deck_t)
+        # верх — найнижча точка верхнього краю в межах товщини шпангоута: під крилом
+        # ложемент опускається вже на першому міліметрі, і плаский верх зайшов би в крило
+        span = np.linspace(xx - former_t / 2, xx + former_t / 2, 7)
+        z_top = float(np.interp(span, x, top_edge).min()) - (0.0 if in_wing_x else deck_t)
         z_bot = float(np.interp(xx, x, bottom)) + bottom_t
         w_in = inner_w(xx)
         if w_in < fs.former_min_inner_width - 1e-9:

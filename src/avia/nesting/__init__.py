@@ -58,3 +58,8 @@ def stack_vertical(
     if y - spacing + margin > h:
         raise ValueError(f"деталі не вміщуються у висоту робочої зони {h:g} мм ({material.id})")
     return placed, (w, h)
+
+
+from .split import split_for_sheet  # noqa: E402 — використовує функції вище
+
+__all__ = ["grain_rotation", "place_single", "split_for_sheet", "stack_vertical", "usable_sheet"]

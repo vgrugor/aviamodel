@@ -6,7 +6,6 @@ import yaml
 from shapely.geometry import LineString, Point, box
 
 from avia.airfoil import AirfoilLibrary
-from avia.cli import main
 from avia.config import load_project
 from avia.geometry import StationKind, build_wing
 from avia.parts2d import Part2D, build_rib_parts, thin_web_warnings
@@ -186,12 +185,6 @@ def test_no_brace_no_split(example_dir):
     _, wing, ribs = build(example_dir, lambda d: d["wing"]["panels"][0].update(dihedral_deg=0))
     assert "W-R00" in ribs and "W-R00A" not in ribs
     assert "W-R09A" in ribs  # злам лишився
-
-
-def test_design_writes_rib_dxfs(example_dir):
-    assert main(["design", str(example_dir / "project.yaml")]) == 0
-    files = sorted(p.stem for p in (example_dir / "out" / "ribs").glob("*.dxf"))
-    assert "W-R05" in files and "W-R00A" in files and len(files) == 18
 
 
 def _ctx(project, wing):

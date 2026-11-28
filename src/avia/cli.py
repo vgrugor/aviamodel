@@ -13,22 +13,24 @@ from .airfoil import (
     check_project_airfoils,
     compute_polar,
 )
+from .calibration import calibrate
 from .config import ConfigError, Issue, load_project
 from .config.models import SheetMaterial
+from .export.bom import cut_list, stock_plan, write_bom
 from .export.dxf import SheetLayout, write_sheet_dxf
-from .geometry import build_fuselage, build_tail, build_wing
-from .mass import Placement, balance, by_group, mass_items
-from .mass import total as mass_total
-from .nesting import place_single, stack_vertical
+from .export.model3d import write_model
+from .export.report import ReportData, write_report
+from .export.viewer import write_viewer
+from .mass import by_group
+from .model3d import assign_steps, build_bodies, find_collisions, step_titles
+from .nesting import place_single, split_for_sheet, stack_vertical
+from .nesting.layout import nest
 from .parts2d import (
-    build_fuselage_parts,
-    build_rib_parts,
-    build_tail_parts,
     make_comb,
     make_rib,
     make_tab_sample,
 )
-from .structure import check_spar, propose_caps
+from .sizing import run_sizing
 
 
 def _report(issues: list[Issue]) -> int:
@@ -39,6 +41,7 @@ def _report(issues: list[Issue]) -> int:
 
 
 def _design(args: argparse.Namespace) -> int:
+    """Повний цикл: ітерація розмірів і автокорекція → деталі → DXF → підсумок."""
     try:
         project = load_project(args.project)
     except ConfigError as e:
@@ -49,57 +52,46 @@ def _design(args: argparse.Namespace) -> int:
 
     out = Path(args.out) if args.out else project.base_dir / "out"
     out.mkdir(parents=True, exist_ok=True)
-    spec = project.spec
-    print(f"Проєкт: {spec.name}")
-    print(f"  розмах {spec.span:g} мм, панелей на половину крила: {len(spec.wing.panels)}")
-    print(f"  матеріалів: {len(project.materials)}, компонентів: {len(project.components)}")
+    print(f"Проєкт: {project.spec.name}")
+    calib = None
+    try:
+        result = run_sizing(project, library)
+        if project.calibration is not None:
+            # прогноз до калібрування → уточнення коефіцієнтів → перерахунок
+            project, calib = calibrate(project, result)
+            print(f"  калібрування: {len(calib.adjustments)} уточнень")
+            for c in calib.comparisons:
+                print(
+                    f"    {c.item}: прогноз {c.predicted:.1f}, факт {c.measured:.1f} {c.unit} "
+                    f"({c.error:+.0%})"
+                )
+            for ad in calib.adjustments:
+                print(f"    {ad.parameter}: {ad.before:.4g} → {ad.after:.4g} ({ad.source})")
+            result = run_sizing(project, library)
+    except XfoilError as e:
+        print(f"Помилка: {e}", file=sys.stderr)
+        return 1
 
-    wing = build_wing(project, library)
-    ribs = build_rib_parts(project, wing)
-    # кути установки поки 0 — їх визначатиме sizing (задача 13)
-    fuselage = build_fuselage(project, library.get(spec.wing.root_airfoil))
-    fus_parts = build_fuselage_parts(project, fuselage)
-    tail = build_tail(project, fuselage)
-    tail_parts = build_tail_parts(project, tail)
-    margin = project.settings.nesting.sheet_margin
-    warnings = list(wing.warnings) + list(fuselage.warnings) + list(tail.warnings)
-    for group, parts in (("ribs", ribs), ("fuselage", fus_parts), ("tail", tail_parts)):
-        for part in parts:
-            warnings += part.warnings
-            material = project.materials[part.material]
-            assert isinstance(material, SheetMaterial)
-            try:
-                placed, (w, h) = place_single(part, material, spec.laser.bed, margin)
-            except ValueError as e:
-                warnings.append(f"{e} — потрібен стик (задачі 14–15)")
-                continue
-            write_sheet_dxf(
-                SheetLayout(w, h, (placed,), material.laser.kerf), out / group / f"{part.id}.dxf"
-            )
-    total = sum(p.quantity for p in ribs)
-    print(f"  нервюр: {len(ribs)} типів, {total} шт. → {out / 'ribs'}")
-    total_f = sum(p.quantity for p in fus_parts)
-    print(f"  фюзеляж: {len(fus_parts)} типів, {total_f} шт. → {out / 'fuselage'}")
-    print(f"  оперення: {len(tail_parts)} деталей → {out / 'tail'}")
-    for cs, name in ((tail.stab, "руль висоти"), (tail.fin, "руль напрямку")):
-        print(
-            f"    {name}: ±{cs.throw_deg:g}°, плече кабанчика {cs.horn_arm:.1f} мм, "
-            f"скіс {cs.bevel:.2f} мм"
-        )
-    for rod in tail.pushrods:
-        print(f"    тяга {rod.id}: {rod.length:.0f} мм ({rod.material})")
-
-    items = mass_items(
-        project,
-        wing,
-        ribs,
-        fuselage,
-        fus_parts,
-        tail,
-        tail_parts,
-        Placement(0.0, float(fuselage.top(0.0))),
+    st = result.state
+    asm = st.assembly
+    spec = result.project.spec
+    a = st.aero
+    print(f"  ітерацій: {len(result.iterations)}, корекцій: {len(result.changes)}")
+    for ch in result.changes:
+        print(f"    {ch.parameter}: {ch.before:.1f} → {ch.after:.1f} ({ch.reason})")
+    re_root = f"{a.re_root_design:,.0f}".replace(",", " ")
+    print(
+        f"  розрахунковий режим: CL {a.cl_design:.2f}, V {a.v_design:.1f} м/с, "
+        f"зниження {a.sink_design:.2f} м/с, якість {a.l_over_d:.1f}, Re корінь {re_root}"
     )
-    m0, cg0 = mass_total(items)
+    print(
+        f"  кути установки: крило {asm.wing_incidence_deg:.1f}°, стабілізатор "
+        f"{asm.stab_incidence_deg:.1f}°, декаланж {a.decalage_deg:.1f}°"
+    )
+    print(
+        f"  NP x = {st.x_np:.1f} мм, ЦТ x = {st.balance.cg[0]:.1f} мм "
+        f"(від ПК кореня; запас {st.static_margin:.0%} САХ {a.wing.mac:.0f} мм)"
+    )
     groups = {
         "wing": "крило",
         "fuselage": "фюзеляж",
@@ -107,46 +99,98 @@ def _design(args: argparse.Namespace) -> int:
         "components": "компоненти",
         "covering": "обтяжка",
         "glue": "клей",
+        "ballast": "баласт",
     }
-    print(f"  маса без баласту: {m0:.0f} г, ЦТ x = {cg0[0]:.1f} мм")
-    print("    " + ", ".join(f"{groups.get(k, k)} {v:.0f} г" for k, v in by_group(items).items()))
-    if args.cg is not None:
-        res = balance(items, fuselage, args.cg)
-        print(
-            f"  балансування на x = {args.cg:g} мм: баласт {res.ballast:.0f} г, "
-            f"маса {res.mass:.0f} г, ЦТ x = {res.cg[0]:.1f} мм"
+    print(
+        f"  маса {st.balance.mass:.0f} г: "
+        + ", ".join(
+            f"{groups.get(k, k)} {v:.0f}" for k, v in by_group(list(st.balance.items)).items()
         )
-        for cid, x in res.positions.items():
-            print(f"    {cid}: x = {x:.0f} мм")
-        warnings += list(res.warnings)
-        m_design = res.mass
-    else:
-        m_design = m0
+    )
+    for cid, x in st.balance.positions.items():
+        print(f"    {cid}: x = {x:.0f} мм")
+    print(f"  лонжерон {st.spar.material}: мін. запас {st.spar.min_margin:+.0%}")
 
-    spar = check_spar(project, wing, m_design)
-    sf = project.settings.structure.safety_factor
+    print("  критерії:")
+    for c in result.criteria:
+        mark = "✅" if c.ok else "❌"
+        value = "так" if c.key == "spar" else f"{c.value:.3g}"
+        rng = "" if c.key == "spar" else f" (норма {c.describe_range()} {c.unit}".rstrip() + ")"
+        print(f"    {mark} {c.title}: {value}{rng}")
+    for sug in result.suggestions:
+        print(f"  порада: {sug}")
+
+    margin = project.settings.nesting.sheet_margin
+    warnings = list(result.warnings) + list(asm.wing.warnings) + list(asm.fuselage.warnings)
+    warnings += list(asm.tail.warnings) + list(st.spar.warnings) + list(st.balance.warnings)
+    min_web = project.settings.parts.min_web
+    pieces = []
+    n_split = 0
+    for part in asm.parts():
+        warnings += part.warnings
+        material = result.project.materials[part.material]
+        assert isinstance(material, SheetMaterial)
+        split = split_for_sheet(part, material, spec.laser.bed, margin, min_web)
+        n_split += len(split) > 1
+        pieces += split
+    sheets = nest(result.project, pieces)
+    sheets_dir = out / "sheets"
+    for stale in sheets_dir.glob("*.dxf"):
+        stale.unlink()  # листи попередніх запусків
+    for sheet in sheets:
+        write_sheet_dxf(
+            SheetLayout(sheet.width, sheet.height, sheet.parts, sheet.kerf),
+            sheets_dir / f"{sheet.name}.dxf",
+        )
+    items = cut_list(asm.wing, asm.tail)
+    write_bom(out / "bom.csv", result.project, sheets, items)
+    plan = stock_plan(result.project, items)
+
+    n_parts = sum(p.quantity for p in asm.parts())
+    print(f"  деталей: {len(asm.parts())} типів, {n_parts} шт.", end="")
+    print(f"; розрізано зі стиками: {n_split}" if n_split else "")
+    print(f"  розкладка: {len(sheets)} DXF (зон листа) → {sheets_dir}")
+    for mid in sorted({s.material for s in sheets}):
+        own = [s for s in sheets if s.material == mid]
+        n_phys = len({s.index for s in own})
+        m = result.project.materials[mid]
+        util = sum(s.used_area for s in own) / (n_phys * m.size.length * m.size.width)
+        zones = f", {len(own)} заходів лазера" if len(own) != n_phys else ""
+        print(f"    {mid}: {n_phys} лист(ів){zones}, використано {util:.0%} площі")
     print(
-        f"  лонжерон {spar.material}: n = {spar.load_factor:g}, підйомна сила {spar.lift:.0f} Н, "
-        f"M корінь {spar.stations[0].moment / 1000:.1f} Н·м"
+        "  рейки (cut-list → bom.csv): "
+        + ", ".join(f"{mid} ×{len(b)}" for mid, b in sorted(plan.items()))
     )
-    verdict = "✅" if spar.ok else "❌"
-    print(
-        f"    {verdict} мін. запас {spar.min_margin:+.0%} "
-        f"(y = {spar.min_margin_y:.0f} мм, k = {sf:g}), "
-        f"перемичка нервюр {spar.min_rib_web:.1f} мм"
-        + (f", стінка {spar.min_web_margin:+.0%}" if spar.min_web_margin is not None else "")
+    bodies = build_bodies(asm)
+    collisions = find_collisions(bodies)
+    order = spec.assembly
+    steps = assign_steps(bodies, [(s.pattern, s.step) for s in order.steps])
+    titles = step_titles(order.titles)
+    glb = write_model(out, result.project, bodies, steps, titles, collisions)
+    viewer = write_viewer(out, glb, spec.name)
+    print(f"  3D: {len(bodies)} тіл, {len(set(steps.values()))} кроків збирання → {glb}")
+    print(f"    переглядач: {viewer}")
+    if collisions:
+        print(f"    ❌ колізій: {len(collisions)}")
+        for c in collisions[:20]:
+            print(f"      {c.a} × {c.b}: проникнення {c.depth:.2f} мм")
+    else:
+        print("    ✅ колізій немає")
+    for rod in asm.tail.pushrods:
+        print(f"    тяга {rod.id}: {rod.length:.0f} мм")
+    report = write_report(
+        out,
+        ReportData(result, sheets, plan, items, collisions, titles, warnings, n_split, calib),
     )
-    warnings += list(spar.warnings)
-    if not spar.ok:
-        options = propose_caps(project, wing, m_design)
-        if options:
-            names = ", ".join(f"{mid} ({g:.1f} г/м)" for mid, _, g in options[:3])
-            print(f"    рейки, що проходять: {names}")
-        else:
-            print("    жодна рейка з materials не проходить — додайте міцнішу або нижчу")
-    for warning in warnings:
+    print(f"  звіт: {report}")
+    for warning in dict.fromkeys(warnings):
         print(f"Попередження: {warning}", file=sys.stderr)
-    print(f"Результати: {out}")
+    if collisions:
+        print("Є колізії деталей — див. звіт і переглядач.", file=sys.stderr)
+        return 3
+    if not result.ok:
+        print("Модель не проходить усі критерії — див. поради вище.", file=sys.stderr)
+        return 3
     return 0
 
 
@@ -287,9 +331,6 @@ def build_parser() -> argparse.ArgumentParser:
     design = sub.add_parser("design", help="розрахувати модель і згенерувати out/")
     design.add_argument("project", help="шлях до project.yaml")
     design.add_argument("--out", help="тека результатів (за замовчуванням out/ поруч з проєктом)")
-    design.add_argument(
-        "--cg", type=float, help="цільовий ЦТ x, мм (поки вручну; далі його дасть sizing)"
-    )
     design.set_defaults(func=_design)
 
     rib = sub.add_parser("rib", help="одна нервюра в DXF (перевірка ланцюжка до лазера)")

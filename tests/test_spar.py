@@ -109,6 +109,6 @@ def test_unknown_strength_kind_warns(example_dir):
 
 
 def test_design_reports_spar(example_dir, capsys):
-    assert main(["design", str(example_dir / "project.yaml"), "--cg", "60"]) == 0
+    assert main(["design", str(example_dir / "project.yaml")]) == 0
     out = capsys.readouterr().out
-    assert "лонжерон carbon-3x1" in out and "✅" in out
+    assert "лонжерон carbon-3x1" in out and "✅ Міцність лонжерона" in out

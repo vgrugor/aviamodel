@@ -11,6 +11,7 @@ import yaml
 from pydantic import BaseModel, ValidationError
 
 from .models import (
+    CalibrationFile,
     Component,
     ComponentKind,
     ComponentsFile,
@@ -52,6 +53,8 @@ class Project:
     materials: dict[str, Material]
     components: dict[str, Component]
     base_dir: Path
+    calibration: CalibrationFile | None = None
+    """Фактичні виміри (calibration.yaml), якщо є."""
 
 
 # ------------------------------------------------------------------ helpers
@@ -274,4 +277,15 @@ def load_project(path: str | Path) -> Project:
     materials = load_materials(base / spec.files.materials)
     components = load_components(base / spec.files.components)
     _check_references(spec, materials, components, str(path))
-    return Project(spec, settings, materials, components, base)
+    calibration = None
+    if spec.files.calibration and (base / spec.files.calibration).is_file():
+        cpath = base / spec.files.calibration
+        calibration = _validate(CalibrationFile, _read_yaml(cpath), str(cpath))
+        issues = [
+            Issue(str(cpath), f"comb[{i}].material", f"матеріал '{c.material}' не знайдено")
+            for i, c in enumerate(calibration.comb)
+            if c.material not in materials
+        ]
+        if issues:
+            raise ConfigError(issues)
+    return Project(spec, settings, materials, components, base, calibration)

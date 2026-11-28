@@ -7,7 +7,6 @@ import yaml
 from shapely.geometry import Point, Polygon
 
 from avia.airfoil import AirfoilLibrary
-from avia.cli import main
 from avia.config import ConfigError, load_project
 from avia.geometry import FormerKind, build_fuselage
 from avia.geometry.fuselage import saddle_curve
@@ -169,9 +168,3 @@ def test_side_plan_mismatch_rejected(example_dir):
     p.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
     with pytest.raises(ConfigError, match="тих самих x"):
         load_project(p)
-
-
-def test_design_writes_fuselage_dxfs(example_dir):
-    assert main(["design", str(example_dir / "project.yaml")]) == 0
-    files = {p.stem for p in (example_dir / "out" / "fuselage").glob("*.dxf")}
-    assert {"F-01", "F-05", "F-DBL"} <= files

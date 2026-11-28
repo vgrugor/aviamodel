@@ -120,6 +120,15 @@ class SizingSettings(Strict):
     max_iterations: Annotated[int, Field(ge=1)]
     mass_tolerance: Positive
     """Збіжність ітерацій маси, г."""
+    max_corrections: Annotated[int, Field(ge=0)]
+    """Скільки разів автокорекція може змінювати параметри."""
+    stab_scale: Range
+    """Межі масштабу стабілізатора відносно заданого в project.yaml."""
+    fin_scale: Range
+    chord_scale: Range
+    """Межі масштабу хорд крила."""
+    re_step: Positive
+    """Округлення Re для поляр (щоб кеш спрацьовував між ітераціями)."""
 
 
 class CriteriaSettings(Strict):
@@ -162,6 +171,14 @@ class AeroSettings(Strict):
     """Шкідливий опір (фюзеляж, оперення, вузли), віднесений до площі крила."""
     cl_margin: Annotated[float, Field(gt=0, lt=1)]
     """Розрахунковий CL не більший за цю частку CLmax крила."""
+    np_bias: float
+    """Поправка NP (частка САХ): аналітична модель дає NP позаду AVL (задача 06)."""
+    fuselage_kf: NonNegative
+    """Емпіричний K_f внеску фюзеляжу в NP (Perkins & Hage), на градус."""
+    tail_cl_alpha_factor: Annotated[float, Field(gt=0, le=1)]
+    """dCl/dα пластини оперення як частка 2π."""
+    tail_cl_max: Positive
+    tail_cd0: Positive
 
     @model_validator(mode="after")
     def _range(self) -> AeroSettings:
@@ -355,6 +372,8 @@ class ProjectFiles(Strict):
     """Тека з власними .dat; перекриває вбудовані профілі з тією самою назвою."""
     settings: str | None = "settings.yaml"
     """Перевизначення вбудованих налаштувань; якщо файлу немає, беруться вбудовані."""
+    calibration: str | None = "calibration.yaml"
+    """Фактичні виміри після вирізки, збирання й польотів; якщо файлу немає — без калібрування."""
 
 
 class WingPanel(Strict):
@@ -479,6 +498,19 @@ class ComponentRefs(Strict):
     battery: str
 
 
+class AssemblyStep(Strict):
+    pattern: Annotated[str, Field(min_length=1)]
+    """Шаблон id деталі/тіла (fnmatch), напр. "W-R0*" або "F-SIDE*"."""
+    step: Annotated[int, Field(ge=1)]
+
+
+class AssemblyOrder(Strict):
+    """Перевизначення порядку збирання (необов'язкове)."""
+
+    steps: list[AssemblyStep] = []
+    titles: dict[int, str] = {}
+
+
 class ProjectSpec(Strict):
     """Вміст project.yaml."""
 
@@ -494,6 +526,7 @@ class ProjectSpec(Strict):
     fuselage: Fuselage
     tail: Tail
     components: ComponentRefs
+    assembly: AssemblyOrder = AssemblyOrder()
 
     @model_validator(mode="after")
     def _mvp_scope(self) -> ProjectSpec:
@@ -522,3 +555,58 @@ class ProjectSpec(Strict):
                 f"половині розмаху {half:g} мм"
             )
         return self
+
+
+# ------------------------------------------------------------------------ calibration
+
+
+class CombResult(Strict):
+    """Результат калібрувальної гребінки (``avia comb``)."""
+
+    material: str
+    best_clearance: float | None = None
+    """Підпис паза з найкращою посадкою, мм (стає ``fit_clearance``)."""
+    tab_width: Positive | None = None
+    """Виміряна ширина шипа-зразка (номінал 10.00), мм."""
+
+
+class Weighing(Strict):
+    """Зважені вирізані деталі (без клею й обтяжки)."""
+
+    parts: Annotated[list[str], Field(min_length=1)]
+    """id деталей або шаблони (fnmatch), напр. ["W-R0*"]."""
+    count: Annotated[int, Field(ge=1)] = 1
+    """Скільки штук на вагах разом (для пари однакових деталей — 2)."""
+    mass: Positive
+    """г."""
+
+
+class AssemblyWeighing(Strict):
+    """Зважений вузол після склеювання, до обтяжки — калібрує частку клею."""
+
+    name: str
+    groups: Annotated[list[Literal["wing", "fuselage", "tail"]], Field(min_length=1)]
+    mass: Positive
+
+
+class ModelMeasurement(Strict):
+    mass: Positive
+    """Готова модель з компонентами й баластом, г."""
+    ballast: NonNegative = 0.0
+    """Скільки баласту фактично стоїть, г."""
+    cg_x: float | None = None
+    """Виміряний ЦТ від ПК кореня крила, мм."""
+
+
+class FlightTrim(Strict):
+    cg_x: float
+    """ЦТ після підгонки польотами (модель летить так, як задумано), мм від ПК кореня."""
+    note: str | None = None
+
+
+class CalibrationFile(Strict):
+    comb: list[CombResult] = []
+    weighed: list[Weighing] = []
+    assemblies: list[AssemblyWeighing] = []
+    model: ModelMeasurement | None = None
+    flight: FlightTrim | None = None

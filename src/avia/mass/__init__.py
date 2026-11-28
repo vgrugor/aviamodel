@@ -28,10 +28,11 @@ def mass_items(
     tg: TailGeometry,
     tail_parts: list[Part2D],
     placement: Placement,
+    sheeting: list[Part2D] | None = None,
 ) -> list[MassItem]:
     """Усі елементи маси моделі без баласту (рухомі компоненти — в центрах зон)."""
     wood = (
-        wing_items(project, wing, ribs, placement)
+        wing_items(project, wing, ribs, placement, sheeting)
         + fuselage_items(project, fg, fus_parts)
         + tail_items(project, fg, tg, tail_parts)
     )

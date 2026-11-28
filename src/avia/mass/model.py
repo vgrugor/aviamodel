@@ -103,8 +103,13 @@ def _wing_to_model(p: np.ndarray, pl: Placement) -> tuple[float, float, float]:
 
 
 def wing_items(
-    project: Project, wing: WingGeometry, ribs: list[Part2D], pl: Placement
+    project: Project,
+    wing: WingGeometry,
+    ribs: list[Part2D],
+    pl: Placement,
+    sheeting: list[Part2D] | None = None,
 ) -> list[MassItem]:
+    """Нервюри, рейки, обшивка D-box (деталі або оцінка), стінки й накладки (оцінки)."""
     items = []
     stations = {s.id: s for s in wing.stations}
     for part in ribs:
@@ -139,9 +144,17 @@ def wing_items(
             + np.sum(np.linalg.norm(np.diff(lo, axis=0), axis=1))
         )
 
+    skins = {q.id: q for q in sheeting or []}
     for p in wing.panels:
-        area = 0.5 * (dbox_arc(p, 0.0) + dbox_arc(p, 1.0)) * p.length * 2  # дві половини
         mid = p.le_point(0.5) + np.array([0.15 * p.chord(0.5), 0.0, 0.0])
+        own = [skins[k] for k in (f"W{p.index + 1}-SKT", f"W{p.index + 1}-SKB") if k in skins]
+        if own:
+            for q in own:
+                items.append(
+                    MassItem(q.id, "wing", _sheet_mass(project, q), _wing_to_model(mid, pl))
+                )
+            continue
+        area = 0.5 * (dbox_arc(p, 0.0) + dbox_arc(p, 1.0)) * p.length * 2  # дві половини
         items.append(
             MassItem(
                 f"W{p.index + 1}-DBOX",

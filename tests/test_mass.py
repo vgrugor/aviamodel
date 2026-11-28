@@ -127,9 +127,9 @@ def test_balance_warns_when_nose_heavy(asm):
 
 
 def test_design_prints_mass(example_dir, capsys):
-    assert main(["design", str(example_dir / "project.yaml"), "--cg", "60"]) == 0
+    assert main(["design", str(example_dir / "project.yaml")]) == 0
     out = capsys.readouterr().out
-    assert "маса без баласту" in out and "баласт" in out
-    m = float(out.split("маса без баласту: ")[1].split(" г")[0])
+    m = float(out.split("  маса ")[1].split(" г")[0])
     assert 250 < m < 600  # планер 1.5 м
     assert np.isfinite(m)
+    assert "C-BATTERY: x =" in out

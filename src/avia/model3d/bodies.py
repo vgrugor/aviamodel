@@ -1,0 +1,395 @@
+"""3D-тіла деталей: плоскі контури, видавлені на товщину й розміщені в моделі; рейки — призми.
+
+Кожна плоска деталь видавлюється у своїй 2D-системі (``extrude_polygon``, w ∈ [0, t]),
+а потім кожна вершина переводиться в простір моделі функцією, що знає, де ця деталь
+стоїть (нервюра — через станцію й кут установки крила, борт — через розгортку тощо).
+Пари дзеркальних деталей дають два тіла: ``…-R`` і ``…-L``.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import numpy as np
+import trimesh
+from numpy.typing import NDArray
+from shapely.geometry import box
+
+from ..config.models import RodMaterial, SheetMaterial, StripMaterial
+from ..geometry import StripRole
+from ..parts2d import Part2D
+from ..parts2d.sheeting import dbox_station_curves
+from ..sizing import Assembly
+
+Array = NDArray[np.float64]
+_E_X = np.array([1.0, 0.0, 0.0])
+MIRROR = np.diag([1.0, -1.0, 1.0, 1.0])
+
+
+@dataclass(frozen=True, eq=False)
+class Body:
+    id: str
+    """Екземпляр: id деталі + сторона (``-R``/``-L``), якщо деталей пара."""
+    part: str
+    kind: str
+    """rib, sheeting, strip, side, doubler, former, plate, tail, horn, tray, pushrod."""
+    group: str
+    """wing, fuselage, tail."""
+    material: str
+    mesh: trimesh.Trimesh
+    collide: bool = True
+    """Тяги в перевірку колізій не входять (трасування не моделюється)."""
+
+
+def _thickness(asm: Assembly, part: Part2D) -> float:
+    m = asm.project.materials[part.material]
+    assert isinstance(m, SheetMaterial)
+    return m.thickness.measured
+
+
+BEND_SLICE = 20.0
+"""Крок нарізки вигнутих деталей перед видавлюванням, мм."""
+
+
+def _extrude_flat(poly, t: float, mapping: Callable[[Array], Array]) -> trimesh.Trimesh:  # noqa: ANN001
+    mesh = trimesh.creation.extrude_polygon(poly, t)
+    v = mapping(np.asarray(mesh.vertices, dtype=float))
+    out = trimesh.Trimesh(v, mesh.faces, process=False)
+    if out.volume < 0:
+        out.invert()
+    return out
+
+
+def _extrude(
+    part: Part2D, t: float, mapping: Callable[[Array], Array], bent: bool = False
+) -> trimesh.Trimesh:
+    """Видавлення й розміщення. Для вигнутих деталей (``bent``) контур спершу ріжеться
+    на смуги: тріангуляція кладе довгі трикутники через усю деталь, і після вигину вони
+    стали б хордами, що зрізають згин і випирають у сусідні деталі."""
+    if not bent:
+        return _extrude_flat(part.outline, t, mapping)
+    minx, miny, maxx, maxy = part.outline.bounds
+    xs = np.arange(minx, maxx, BEND_SLICE)
+    pieces = []
+    for x0 in xs:
+        piece = part.outline.intersection(box(x0, miny - 1, x0 + BEND_SLICE, maxy + 1))
+        for poly in getattr(piece, "geoms", [piece]):
+            if poly.geom_type == "Polygon" and poly.area > 1e-6:
+                pieces.append(_extrude_flat(poly, t, mapping))
+    return trimesh.boolean.union(pieces, engine="manifold")
+
+
+def _wing_to_model(asm: Assembly) -> Array:
+    a = math.radians(asm.wing_incidence_deg)
+    rot = np.array([[math.cos(a), 0, math.sin(a)], [0, 1, 0], [-math.sin(a), 0, math.cos(a)]])
+    m = np.eye(4)
+    m[:3, :3] = rot
+    m[2, 3] = asm.wing_le_z
+    return m
+
+
+def _pair(body: Body, quantity: int) -> list[Body]:
+    """Права деталь і (для пар) її дзеркало."""
+    if quantity < 2:
+        return [body]
+    left = body.mesh.copy()
+    left.apply_transform(MIRROR)
+    return [
+        Body(
+            body.id + "-R", body.part, body.kind, body.group, body.material, body.mesh, body.collide
+        ),
+        Body(body.id + "-L", body.part, body.kind, body.group, body.material, left, body.collide),
+    ]
+
+
+# ------------------------------------------------------------------ крило
+
+
+def _wing_bodies(asm: Assembly) -> list[Body]:
+    out: list[Body] = []
+    w2m = _wing_to_model(asm)
+    stations = {s.id: s for s in asm.wing.stations}
+    for part in asm.ribs:
+        st = stations[part.id[:5]]
+        t = _thickness(asm, part)
+        n = np.cross(_E_X, st.e_n)
+
+        def mapping(v: Array, st=st, n=n, t=t) -> Array:  # noqa: ANN001
+            return st.origin + v[:, :1] * _E_X + v[:, 1:2] * st.e_n + (v[:, 2:3] - t / 2) * n
+
+        mesh = _extrude(part, t, mapping)
+        mesh.apply_transform(w2m)
+        out += _pair(Body(part.id, part.id, "rib", "wing", part.material, mesh), part.quantity)
+
+    sheet = asm.project.materials[asm.project.spec.wing.materials.sheeting]
+    assert isinstance(sheet, SheetMaterial)
+    t = sheet.thickness.measured
+    for pid, (curves, upper) in dbox_station_curves(asm.project, asm.wing).items():
+        segs = [
+            _thick_strip(a, b, t, inward=-1.0 if upper else 1.0)
+            for a, b in zip(curves, curves[1:], strict=False)
+        ]
+        mesh = trimesh.boolean.union(segs, engine="manifold") if len(segs) > 1 else segs[0]
+        mesh = _clip_to_panel(asm, mesh, int(pid[1]) - 1)
+        mesh.apply_transform(w2m)
+        out += _pair(Body(pid, pid, "sheeting", "wing", sheet.id, mesh), 2)
+
+    for m in asm.wing.members:
+        stock = asm.project.materials[m.material]
+        assert isinstance(stock, StripMaterial)
+        panel = asm.wing.panels[m.panel]
+        if m.role in (StripRole.leading_edge, StripRole.trailing_edge):
+            mesh = _edge_strip(asm, m, stock)
+        else:
+            mesh = _prism(m.start, m.end, stock.section.width, stock.section.height, panel.e_n)
+        mesh = _clip_to_panel(asm, mesh, m.panel)
+        mesh.apply_transform(w2m)
+        out += _pair(Body(m.id, m.id, "strip", "wing", m.material, mesh), m.quantity)
+    return out
+
+
+def _panel_ends(asm: Assembly, panel: int):  # noqa: ANN202
+    p = asm.wing.panels[panel]
+    ends = [s for s in asm.wing.stations if p.y0 - 1e-9 <= s.y <= p.y1 + 1e-9]
+    return ends[0], ends[-1]
+
+
+def _clip_to_panel(asm: Assembly, mesh: trimesh.Trimesh, panel: int) -> trimesh.Trimesh:
+    """Обрізати тіло площинами кінцевих нервюр панелі: на зламі V і в корені рейки й
+    обшивка сусідніх панелей сходяться під кутом і інакше перекривалися б клином."""
+    sa, sb = _panel_ends(asm, panel)
+    # cross(e_x, e_n) напрямлений проти e_s (назовні від кореня); залишаємо бік усередину панелі
+    for st, sign in ((sa, -1.0), (sb, 1.0)):
+        normal = sign * np.cross(_E_X, st.e_n)
+        sliced = trimesh.boolean.intersection(
+            [mesh, _halfspace(st.origin, normal)], engine="manifold"
+        )
+        if not sliced.is_empty:
+            mesh = sliced
+    return mesh
+
+
+def _halfspace(origin: Array, normal: Array, size: float = 1e4) -> trimesh.Trimesh:
+    """Великий куб, грань якого лежить на площині, а об'єм — з боку ``normal``."""
+    n = normal / np.linalg.norm(normal)
+    helper = np.array([1.0, 0, 0]) if abs(n[0]) < 0.9 else np.array([0, 1.0, 0])
+    u = np.cross(n, helper)
+    u /= np.linalg.norm(u)
+    v = np.cross(n, u)
+    m = np.eye(4)
+    m[:3, 0], m[:3, 1], m[:3, 2] = u, v, n
+    m[:3, 3] = origin + n * size / 2
+    cube = trimesh.creation.box((size, size, size))
+    cube.apply_transform(m)
+    return cube
+
+
+def _edge_strip(asm: Assembly, member, stock: StripMaterial) -> trimesh.Trimesh:  # noqa: ANN001
+    """Рейка ПК/ЗК після обробки: переріз — частина профілю середньої станції панелі
+    (ПК — від носка до зрізу нервюр, ЗК — від зрізу до кінця), протягнутий уздовж рейки."""
+    from shapely import affinity
+    from shapely.geometry import Polygon
+
+    sa, sb = _panel_ends(asm, member.panel)
+    mid = min(
+        (s for s in asm.wing.stations if sa.y - 1e-9 <= s.y <= sb.y + 1e-9),
+        key=lambda s: abs(s.y - 0.5 * (sa.y + sb.y)),
+    )
+    c = mid.chord
+    prof = Polygon(mid.airfoil.loop() * c).buffer(0)
+    if member.role is StripRole.leading_edge:
+        sec = prof.intersection(box(-1.0, -1e3, stock.section.width, 1e3))
+        ref_u = 0.0
+    else:
+        sec = prof.intersection(box(c - stock.section.width, -1e3, c + 1.0, 1e3))
+        ref_u = c
+    sec = affinity.rotate(sec, -mid.twist_deg, origin=(c, 0.0))
+    sec = affinity.scale(sec, 1.0, mid.v_scale, origin=(0.0, 0.0))
+    a = math.radians(-mid.twist_deg)
+    ref = np.array([c + (ref_u - c) * math.cos(a), (ref_u - c) * math.sin(a)])
+    sec = affinity.translate(sec, -ref[0], -ref[1])
+    if sec.geom_type != "Polygon":
+        sec = max(getattr(sec, "geoms", [sec]), key=lambda g: g.area)
+    d = member.end - member.start
+    # подовження на 2 мм з обох боків — надлишок зріже _clip_to_panel
+    ext = 2.0 * d / np.linalg.norm(d)
+    start, vec = member.start - ext, d + 2 * ext
+
+    def mapping(v: Array) -> Array:
+        return start + v[:, :1] * _E_X + v[:, 1:2] * mid.e_n + v[:, 2:3] * vec
+
+    return _extrude_flat(sec, 1.0, mapping)
+
+
+def _prism(a: Array, b: Array, width: float, height: float, up: Array) -> trimesh.Trimesh:
+    """Брусок уздовж a→b: ширина вздовж X (хорди), висота вздовж ``up``."""
+    d = b - a
+    length = float(np.linalg.norm(d))
+    ex = d / length
+    wx = _E_X - ex * float(_E_X @ ex)
+    wx /= np.linalg.norm(wx)
+    hz = np.cross(ex, wx)
+    if hz @ up < 0:
+        hz = -hz
+    m = np.eye(4)
+    m[:3, 0], m[:3, 1], m[:3, 2] = ex, wx, hz
+    m[:3, 3] = 0.5 * (a + b)
+    box = trimesh.creation.box((length, width, height))
+    box.apply_transform(m)
+    return box
+
+
+def _thick_strip(a: Array, b: Array, t: float, inward: float) -> trimesh.Trimesh:
+    """Замкнене тіло обшивки: шар «комірок» (i, j, w) між твірними a_i–b_i (j) і на
+    товщину t всередину (w). Грані орієнтовані як у кубів параметричного простору;
+    якщо відображення перевертає орієнтацію, тіло інвертується за знаком об'єму."""
+    n = len(a)
+    normal = np.cross(np.gradient(a, axis=0), b - a)
+    normal /= np.linalg.norm(normal, axis=1)[:, None]
+    sign = np.sign(normal[:, 2].mean()) or 1.0
+    normal *= sign * inward  # верхня обшивка — всередину вниз, нижня — вгору
+
+    verts = np.vstack([a, b, a + t * normal, b + t * normal])
+
+    def v(i: int, j: int, w: int) -> int:
+        return w * 2 * n + j * n + i
+
+    f = []
+    for i in range(n - 1):
+        k = i + 1
+        f += [[v(i, 0, 0), v(i, 1, 0), v(k, 1, 0)], [v(i, 0, 0), v(k, 1, 0), v(k, 0, 0)]]
+        f += [[v(i, 0, 1), v(k, 1, 1), v(i, 1, 1)], [v(i, 0, 1), v(k, 0, 1), v(k, 1, 1)]]
+        f += [[v(i, 0, 0), v(k, 0, 0), v(k, 0, 1)], [v(i, 0, 0), v(k, 0, 1), v(i, 0, 1)]]
+        f += [[v(i, 1, 0), v(k, 1, 1), v(k, 1, 0)], [v(i, 1, 0), v(i, 1, 1), v(k, 1, 1)]]
+    f += [[v(0, 0, 0), v(0, 0, 1), v(0, 1, 1)], [v(0, 0, 0), v(0, 1, 1), v(0, 1, 0)]]
+    e = n - 1
+    f += [[v(e, 0, 0), v(e, 1, 1), v(e, 0, 1)], [v(e, 0, 0), v(e, 1, 0), v(e, 1, 1)]]
+    mesh = trimesh.Trimesh(verts, np.array(f), process=False)
+    if mesh.volume < 0:
+        mesh.invert()
+    return mesh
+
+
+# ---------------------------------------------------------------- фюзеляж
+
+
+def _fuselage_bodies(asm: Assembly) -> list[Body]:
+    fg = asm.fuselage
+    out: list[Body] = []
+    formers = {f.id: f for f in fg.formers}
+    for part in asm.fuselage_parts:
+        t = _thickness(asm, part)
+        if part.id in ("F-SIDE", "F-DBL"):
+            inset = 0.0 if part.id == "F-SIDE" else fg.side_t
+
+            def mapping(v: Array, inset=inset, t=t) -> Array:  # noqa: ANN001
+                x = fg.x_of_s(v[:, 0])
+                y = 0.5 * fg.width(x) - inset - t + v[:, 2]
+                return np.column_stack([x, y, v[:, 1]])
+
+            kind = "side" if part.id == "F-SIDE" else "doubler"
+        elif part.id in formers:
+            fr = formers[part.id]
+
+            def mapping(v: Array, fr=fr, t=t) -> Array:  # noqa: ANN001
+                return np.column_stack([fr.x - t / 2 + v[:, 2], v[:, 0], v[:, 1]])
+
+            kind = "former"
+        elif part.id == "F-BOTTOM":
+
+            def mapping(v: Array, t=t) -> Array:  # noqa: ANN001
+                x = fg.x_of_s_bottom(v[:, 0])
+                return np.column_stack([x, v[:, 1], fg.bottom(x) - t + v[:, 2]])
+
+            kind = "plate"
+        elif part.id in ("F-DECK", "F-HATCH"):
+
+            def mapping(v: Array) -> Array:
+                x = fg.x_of_s_top(v[:, 0])
+                return np.column_stack([x, v[:, 1], fg.top_edge(x) + v[:, 2]])
+
+            kind = "plate"
+        else:
+            continue
+        mesh = _extrude(part, t, mapping, bent=kind in ("side", "doubler", "plate"))
+        out += _pair(Body(part.id, part.id, kind, "fuselage", part.material, mesh), part.quantity)
+    return out
+
+
+# ----------------------------------------------------------------- оперення
+
+
+def _tail_bodies(asm: Assembly) -> list[Body]:
+    fg, tg = asm.fuselage, asm.tail
+    out: list[Body] = []
+    tan_t = math.tan(math.radians(fg.stab_incidence_deg))
+    z0 = float(fg.top(fg.stab_x0))
+    ts = asm.project.settings.tail
+
+    def stab_z(x: Array) -> Array:
+        return z0 - (x - fg.stab_x0) * tan_t
+
+    t_stab = tg.stab.thickness
+    for part in asm.tail_parts:
+        t = _thickness(asm, part)
+        if part.id in ("T-STAB", "T-ELEV"):
+
+            def mapping(v: Array) -> Array:
+                return np.column_stack([v[:, 0], v[:, 1], stab_z(v[:, 0]) + v[:, 2]])
+
+            kind = "tail"
+        elif part.id in ("T-FIN", "T-RUDDER"):
+
+            def mapping(v: Array, t=t) -> Array:  # noqa: ANN001
+                return np.column_stack(
+                    [v[:, 0], v[:, 2] - t / 2, stab_z(v[:, 0]) + t_stab + v[:, 1]]
+                )
+
+            kind = "tail"
+        elif part.id == "T-HORN-E":
+            x0 = tg.stab.hinge_x + ts.hinge_gap / 2 + tg.stab.bevel + 2.0
+
+            def mapping(v: Array, x0=x0, t=t) -> Array:  # noqa: ANN001
+                x = x0 + v[:, 0]
+                return np.column_stack([x, tg.stab.horn_at + v[:, 2] - t / 2, stab_z(x) - v[:, 1]])
+
+            kind = "horn"
+        elif part.id == "T-HORN-R":
+            x0 = tg.fin.hinge_x + ts.hinge_gap / 2 + tg.fin.bevel + 2.0
+
+            def mapping(v: Array, x0=x0, t=t) -> Array:  # noqa: ANN001
+                x = x0 + v[:, 0]
+                z = stab_z(x) + t_stab + tg.fin.horn_at + v[:, 2] - t / 2
+                return np.column_stack([x, -tg.fin.thickness / 2 - v[:, 1], z])
+
+            kind = "horn"
+        elif part.id == "F-SERVO":
+            x0 = tg.servo_tray_x[0]
+            cx = 0.5 * sum(tg.servo_tray_x)
+            z_tray = 0.5 * (float(fg.bottom(cx)) + float(fg.top_edge(cx)))
+
+            def mapping(v: Array, x0=x0, z_tray=z_tray) -> Array:  # noqa: ANN001
+                return np.column_stack([x0 + v[:, 0], v[:, 1], z_tray + v[:, 2]])
+
+            kind = "tray"
+        else:
+            continue
+        group = "fuselage" if part.id == "F-SERVO" else "tail"
+        # стабілізатор і кіль лежать на площадці під кутом — площина, але z(x) лінійне: не вигнуті
+        mesh = _extrude(part, t, mapping)
+        out += _pair(Body(part.id, part.id, kind, group, part.material, mesh), part.quantity)
+
+    for rod in tg.pushrods:
+        stock = asm.project.materials[rod.material]
+        d = stock.diameter if isinstance(stock, RodMaterial) else 2.0
+        cyl = trimesh.creation.cylinder(
+            radius=d / 2, segment=np.vstack([rod.start, rod.end]), sections=12
+        )
+        out.append(Body(rod.id, rod.id, "pushrod", "tail", rod.material, cyl, collide=False))
+    return out
+
+
+def build_bodies(asm: Assembly) -> list[Body]:
+    return _wing_bodies(asm) + _fuselage_bodies(asm) + _tail_bodies(asm)

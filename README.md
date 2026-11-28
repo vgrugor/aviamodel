@@ -14,11 +14,24 @@ uv sync
 ## Команди
 
 ```bash
-uv run avia design examples/glider/project.yaml        # перевірка проєкту, тека out/
+uv run avia design examples/glider/project.yaml        # розрахунок, корекція, DXF по листах, bom.csv
 uv run avia rib examples/glider/project.yaml --twist -2 --id W1-R01   # одна нервюра → DXF
 uv run avia comb examples/glider/project.yaml          # калібрувальні гребінки
 uv run avia polar examples/glider/project.yaml --re 100000 --airfoil sd7037
 ```
+
+Результати `avia design` у `out/`:
+- `sheets/<матеріал>-<лист><зона>.dxf` — по одному файлу на захід лазера. Лист, довший за поле
+  лазера, ріжеться за кілька заходів: зона `a` — перші `bed.x` мм, потім лист зсувається, зона `b` — решта;
+- `bom.csv` — листи, деталі (з номерами листів), рейки й розкрій заготовок, компоненти.
+
+## Калібрування
+
+Після першої вирізки, збирання й польотів впишіть виміри в `calibration.yaml` поруч із
+`project.yaml` (шаблон — `examples/glider/calibration.example.yaml`): результат гребінки й шипа-
+зразка, зважені деталі й вузли, масу та ЦТ готової моделі, ЦТ після підгонки польотами.
+`avia design` порівняє виміри з прогнозом, уточнить kerf/посадку, густини, частку клею,
+обтяжку й поправку NP і перерахує модель; файли проєкту не змінюються, усе видно у звіті.
 
 ## XFOIL
 

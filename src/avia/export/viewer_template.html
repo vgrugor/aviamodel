@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<title>Avia — __TITLE__</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg: #f4f2ee; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6860; --line: #dcd8cf; --accent: #2f6db5; --bad: #c0392b; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1b1c1e; --panel: #25272a; --ink: #e9e7e2; --muted: #a29f97; --line: #3a3c40; --accent: #6fa4e8; --bad: #ec6b5e; }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  #app { display: grid; grid-template-columns: 300px 1fr; height: 100%; }
+  #panel { background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; padding: 12px 14px; }
+  #view { position: relative; overflow: hidden; }
+  canvas { display: block; }
+  h1 { font-size: 15px; margin: 0 0 2px; }
+  .sub { color: var(--muted); margin-bottom: 12px; }
+  section { border-top: 1px solid var(--line); padding: 10px 0; }
+  section > h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 8px; }
+  label { display: flex; align-items: center; gap: 6px; }
+  input[type=range] { width: 100%; }
+  .row { display: grid; grid-template-columns: 64px 1fr; gap: 6px; align-items: center; margin: 4px 0; }
+  .step-title { min-height: 2.8em; margin-top: 4px; }
+  details { margin: 2px 0; }
+  summary { cursor: pointer; padding: 2px 0; }
+  .parts { margin-left: 18px; columns: 2; column-gap: 8px; }
+  .parts label { break-inside: avoid; font-size: 12px; }
+  .bad { color: var(--bad); }
+  #collisions li { cursor: pointer; }
+  #info { position: absolute; right: 12px; top: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; min-width: 180px; display: none; }
+  #loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); }
+  button { font: inherit; padding: 3px 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); border-radius: 4px; cursor: pointer; }
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="app">
+  <div id="panel">
+    <h1>__TITLE__</h1>
+    <div class="sub">Колесо — масштаб, ліва кнопка — обертання, права — зсув. Клік по деталі — відомості.</div>
+
+    <section>
+      <h2>Збирання</h2>
+      <div class="row"><span id="stepLabel">усе</span><input id="step" type="range" min="0" value="0" step="1"></div>
+      <div id="stepTitle" class="step-title"></div>
+    </section>
+
+    <section>
+      <h2>Вигляд</h2>
+      <div class="row"><span>прозорість</span><input id="opacity" type="range" min="0.1" max="1" step="0.05" value="1"></div>
+      <div class="row"><span>розсунути</span><input id="explode" type="range" min="0" max="1.5" step="0.01" value="0"></div>
+      <label><input id="showCollisions" type="checkbox" checked> підсвітити колізії</label>
+    </section>
+
+    <section>
+      <h2>Перерізи</h2>
+      <div class="row"><label><input id="clipX" type="checkbox"> X</label><input id="clipXv" type="range" step="0.5"></div>
+      <div class="row"><label><input id="clipY" type="checkbox"> Y</label><input id="clipYv" type="range" step="0.5"></div>
+      <div class="row"><label><input id="clipZ" type="checkbox"> Z</label><input id="clipZv" type="range" step="0.5"></div>
+    </section>
+
+    <section>
+      <h2>Колізії</h2>
+      <ul id="collisions"></ul>
+    </section>
+
+    <section>
+      <h2>Деталі <button id="allOn">усі</button> <button id="allOff">жодної</button></h2>
+      <div id="tree"></div>
+    </section>
+  </div>
+  <div id="view"><div id="loading">Завантаження моделі…</div><div id="info"></div></div>
+</div>
+
+<script id="model" type="application/octet-stream">__GLB_BASE64__</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const GROUP_NAMES = { wing: 'Крило', fuselage: 'Фюзеляж', tail: 'Оперення' };
+const view = document.getElementById('view');
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.localClippingEnabled = true;
+view.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(35, 1, 1, 20000);
+const controls = new OrbitControls(camera, renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x777777, 2.2));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+sun.position.set(-800, 1500, 900);
+scene.add(sun);
+
+function resize() {
+  const w = view.clientWidth, h = view.clientHeight;
+  renderer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+
+const b64 = document.getElementById('model').textContent.trim();
+const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+new GLTFLoader().parse(bytes.buffer, '', init, err => {
+  document.getElementById('loading').textContent = 'Не вдалося прочитати модель: ' + err;
+});
+
+function init(gltf) {
+  document.getElementById('loading').remove();
+  const root = gltf.scene;
+  // модель: X назад, Y праворуч, Z вгору (мм) → three.js: Y вгору
+  root.rotation.x = -Math.PI / 2;
+  scene.add(root);
+  root.updateMatrixWorld(true);
+
+  const meta = (root.userData && root.userData.avia) || (gltf.scenes[0].userData || {}).avia || {};
+  const steps = meta.steps || {};
+  const parts = [];
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    const a = o.userData.avia || (o.parent && o.parent.userData.avia);
+    if (!a) return;
+    o.material = o.material.clone();
+    o.material.side = THREE.DoubleSide;
+    o.material.transparent = true;
+    o.geometry.computeBoundingBox();
+    const c = new THREE.Vector3();
+    o.geometry.boundingBox.getCenter(c);
+    parts.push({ mesh: o, a, center: c, on: true });
+  });
+
+  const box = new THREE.Box3().setFromObject(root);
+  const size = box.getSize(new THREE.Vector3());
+  const mid = box.getCenter(new THREE.Vector3());
+  controls.target.copy(mid);
+  camera.position.copy(mid).add(new THREE.Vector3(-0.9, 0.55, 1.0).multiplyScalar(size.length()));
+  camera.near = size.length() / 1000;
+  camera.far = size.length() * 20;
+  resize();
+
+  // локальний центр моделі (у системі root) для розсування
+  const localBox = new THREE.Box3();
+  parts.forEach(p => localBox.expandByPoint(p.center));
+  const localMid = localBox.getCenter(new THREE.Vector3());
+
+  // ------------------------------------------------------------ дерево
+  const tree = document.getElementById('tree');
+  const byGroup = {};
+  parts.forEach(p => (byGroup[p.a.group] ||= []).push(p));
+  for (const [g, list] of Object.entries(byGroup)) {
+    const det = document.createElement('details');
+    det.open = g !== 'wing';
+    const sum = document.createElement('summary');
+    const gcb = document.createElement('input');
+    gcb.type = 'checkbox'; gcb.checked = true;
+    gcb.addEventListener('click', e => e.stopPropagation());
+    gcb.addEventListener('change', () => { list.forEach(p => { p.on = gcb.checked; p.cb.checked = gcb.checked; }); update(); });
+    sum.append(gcb, ' ' + (GROUP_NAMES[g] || g) + ` (${list.length})`);
+    det.append(sum);
+    const box = document.createElement('div');
+    box.className = 'parts';
+    list.sort((x, y) => x.a.id.localeCompare(y.a.id, 'uk', { numeric: true }));
+    for (const p of list) {
+      const lab = document.createElement('label');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox'; cb.checked = true;
+      cb.addEventListener('change', () => { p.on = cb.checked; update(); });
+      p.cb = cb;
+      lab.append(cb, p.a.id);
+      if (p.a.collisions && p.a.collisions.length) lab.classList.add('bad');
+      box.append(lab);
+    }
+    det.append(box);
+    tree.append(det);
+  }
+  function focusOn(meshes) {
+    const fb = new THREE.Box3();
+    meshes.forEach(m => fb.expandByObject(m));
+    if (fb.isEmpty()) return;
+    const c = fb.getCenter(new THREE.Vector3());
+    const r = Math.max(fb.getSize(new THREE.Vector3()).length(), 20);
+    const dir = camera.position.clone().sub(controls.target).normalize();
+    controls.target.copy(c);
+    camera.position.copy(c).add(dir.multiplyScalar(r * 1.6));
+  }
+  const setAll = v => {
+    parts.forEach(p => { p.on = v; p.cb.checked = v; });
+    tree.querySelectorAll('summary input').forEach(i => i.checked = v);
+    update();
+    if (v) focusOn(parts.map(p => p.mesh));
+  };
+  document.getElementById('allOn').onclick = () => setAll(true);
+  document.getElementById('allOff').onclick = () => setAll(false);
+
+  // ------------------------------------------------------------ колізії
+  const colList = document.getElementById('collisions');
+  const cols = meta.collisions || [];
+  if (!cols.length) colList.innerHTML = '<li>немає ✅</li>';
+  for (const c of cols) {
+    const li = document.createElement('li');
+    li.className = 'bad';
+    li.textContent = `${c.a} × ${c.b}: ${c.depth} мм`;
+    li.onclick = () => {
+      parts.forEach(p => { p.on = p.a.id === c.a || p.a.id === c.b; p.cb.checked = p.on; });
+      update();
+      focusOn(parts.filter(p => p.on).map(p => p.mesh));
+    };
+    colList.append(li);
+  }
+
+  // ------------------------------------------------------------ кроки
+  const stepEl = document.getElementById('step');
+  const maxStep = Math.max(0, ...parts.map(p => p.a.step || 0));
+  stepEl.max = maxStep;
+
+  // ------------------------------------------------------------ перерізи
+  const planes = {
+    X: new THREE.Plane(new THREE.Vector3(-1, 0, 0), 0),  // модель X — уздовж фюзеляжу
+    Y: new THREE.Plane(new THREE.Vector3(0, 0, 1), 0),   // модель Y (розмах) = −Z three.js
+    Z: new THREE.Plane(new THREE.Vector3(0, -1, 0), 0),  // модель Z (висота) = Y three.js
+  };
+  const ranges = { X: [box.min.x, box.max.x], Y: [-box.max.z, -box.min.z], Z: [box.min.y, box.max.y] };
+  for (const k of ['X', 'Y', 'Z']) {
+    const s = document.getElementById('clip' + k + 'v');
+    s.min = Math.floor(ranges[k][0]); s.max = Math.ceil(ranges[k][1]);
+    s.value = (ranges[k][0] + ranges[k][1]) / 2;
+    s.addEventListener('input', update);
+    document.getElementById('clip' + k).addEventListener('change', update);
+  }
+
+  ['opacity', 'explode', 'step'].forEach(id => document.getElementById(id).addEventListener('input', update));
+  document.getElementById('showCollisions').addEventListener('change', update);
+
+  function update() {
+    const step = +stepEl.value;
+    const op = +document.getElementById('opacity').value;
+    const ex = +document.getElementById('explode').value;
+    const showCol = document.getElementById('showCollisions').checked;
+    document.getElementById('stepLabel').textContent = step ? `крок ${step}/${maxStep}` : 'усе';
+    document.getElementById('stepTitle').textContent = step ? (steps[String(step)] || '') : 'Уся модель. Повзунок — збирання крок за кроком.';
+    const clip = [];
+    for (const k of ['X', 'Y', 'Z']) {
+      if (!document.getElementById('clip' + k).checked) continue;
+      const v = +document.getElementById('clip' + k + 'v').value;
+      const pl = planes[k];
+      pl.constant = v;
+      clip.push(pl);
+    }
+    for (const p of parts) {
+      const s = p.a.step || 0;
+      p.mesh.visible = p.on && (!step || s <= step);
+      const m = p.mesh.material;
+      m.opacity = op;
+      m.depthWrite = op > 0.99;
+      m.clippingPlanes = clip;
+      const bad = showCol && p.a.collisions && p.a.collisions.length;
+      const current = step && s === step;
+      m.emissive = new THREE.Color(bad ? 0xd02010 : current ? 0x1f5fbf : 0x000000);
+      m.emissiveIntensity = bad || current ? 0.6 : 0;
+      const d = p.center.clone().sub(localMid).multiplyScalar(ex);
+      p.mesh.position.copy(d);
+    }
+  }
+  update();
+
+  // ------------------------------------------------------------ відомості
+  const ray = new THREE.Raycaster();
+  const info = document.getElementById('info');
+  renderer.domElement.addEventListener('click', e => {
+    const r = renderer.domElement.getBoundingClientRect();
+    const v = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(v, camera);
+    const hit = ray.intersectObjects(parts.filter(p => p.mesh.visible).map(p => p.mesh))[0];
+    if (!hit) { info.style.display = 'none'; return; }
+    const p = parts.find(q => q.mesh === hit.object);
+    const a = p.a;
+    info.innerHTML = `<b>${a.id}</b><br>матеріал: ${a.material}<br>тип: ${a.kind}<br>крок: ${a.step} — ${steps[String(a.step)] || ''}` +
+      (a.collisions && a.collisions.length ? `<br><span class="bad">колізії: ${a.collisions.join(', ')}</span>` : '');
+    info.style.display = 'block';
+  });
+
+  window.__avia = { parts: parts.length, steps: maxStep, collisions: cols.length, update };
+  (function loop() { controls.update(); renderer.render(scene, camera); requestAnimationFrame(loop); })();
+}
+</script>
+</body>
+</html>
