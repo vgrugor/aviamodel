@@ -456,6 +456,32 @@ def _wrap_inner(st, uw: Array, t: float) -> Array:  # noqa: ANN001 — RibStatio
     return uw - n_out * depth[:, None]
 
 
+def _tab_slot_boxes(asm: Assembly, sts: list) -> list[trimesh.Trimesh]:
+    """Бруски пазів під виступи проміжних нервюр панелі (система крила)."""
+    from ..parts2d.foam_ribs import tab_range
+
+    project, wing = asm.project, asm.wing
+    wm = project.spec.wing.materials
+    skin = project.materials[wm.skin]
+    assert isinstance(skin, SheetMaterial)
+    cl = skin.laser.fit_clearance
+    out = []
+    for st in sts[1:-1]:
+        r = tab_range(project, wing, st)
+        if r is None:
+            continue
+        rib = project.materials[wm.heavy_rib if st.heavy else wm.rib]
+        assert isinstance(rib, SheetMaterial)
+        w = rib.thickness.measured + cl
+        n = np.cross(_E_X, st.e_n)
+        h = 2 * st.chord  # з запасом крізь увесь профіль
+        tf = np.eye(4)
+        tf[:3, 0], tf[:3, 1], tf[:3, 2] = _E_X, st.e_n, n
+        tf[:3, 3] = st.origin + 0.5 * (r[0] + r[1]) * _E_X
+        out.append(trimesh.creation.box(extents=(r[1] - r[0] + cl, h, w), transform=tf))
+    return out
+
+
 def _foam_wing_bodies(asm: Assembly) -> list[Body]:
     from ..parts2d.wrap_skin import panel_stations, to_3d_physical, wrap_curve_2d
 
@@ -511,6 +537,10 @@ def _foam_wing_bodies(asm: Assembly) -> list[Body]:
             outer.append(to_3d_physical(st, uw))
             inner.append(to_3d_physical(st, _wrap_inner(st, uw, t)))
         mesh = _cell_mesh(outer, inner)
+        cuts = _tab_slot_boxes(asm, sts)
+        if cuts:
+            # наскрізні пази під виступи нервюр (задача 10)
+            mesh = trimesh.boolean.difference([mesh, *cuts], engine="manifold")
         mesh.apply_transform(w2m)
         pid = f"W{p.index + 1}-SKIN"
         right = Body(pid + "-R", pid + "-R", "sheeting", "wing", skin.id, mesh)

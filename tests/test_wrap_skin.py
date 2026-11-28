@@ -89,3 +89,49 @@ def test_built_up_keeps_dbox(example_dir):
     wing = build_wing(project, AirfoilLibrary.for_project(project))
     ids = {q.id for q in build_sheeting_parts(project, wing)}
     assert ids == {"W1-SKT", "W1-SKB", "W2-SKT", "W2-SKB"}
+
+
+def test_tab_slots_where_rib_tabs_land(skins):
+    """Наскрізні пази розгортки: по два (верх і низ) на кожну проміжну нервюру панелі;
+    після згинання — на лінії нервюри над її виступами."""
+    from shapely.geometry import LineString, Polygon
+
+    from avia.parts2d.foam_ribs import tab_range
+    from avia.parts2d.wrap_skin import wrap_curve_2d
+
+    project, wing, parts = skins
+    q = parts["W1-SKIN-R"]
+    sts = panel_stations(wing, 0)
+    tabbed = [st for st in sts[1:-1] if tab_range(project, wing, st)]
+    holes = [Polygon(h) for h in q.outline.interiors]
+    assert tabbed and len(holes) == 2 * len(tabbed)
+
+    fold = LineString(q.engrave[0])
+    f0, f1 = np.asarray(fold.coords[0]), np.asarray(fold.coords[-1])
+    d = (f1 - f0) / np.linalg.norm(f1 - f0)
+    rib_t = project.materials["xps-4.5"].thickness.measured
+    for st in tabbed:
+        r = tab_range(project, wing, st)
+        uc = 0.5 * (r[0] + r[1])
+        curve = wrap_curve_2d(st)
+        le = N_SIDE - 1
+        # дуга від носка до виступу по нижній і верхній поверхні
+        arcs = []
+        for side in (curve[le::-1], curve[le:]):
+            k = int(np.argmin(np.abs(side[:, 0] - uc)))
+            arcs.append(length(side[: k + 1]))
+        t = (st.y - sts[0].y) / (sts[-1].y - sts[0].y)
+        at_rib = [
+            h
+            for h in holes
+            if abs(np.dot(np.asarray(h.centroid.coords[0]) - f0, d) - t * fold.length) < 1.5
+        ]
+        assert len(at_rib) == 2, st.id  # верх і низ
+        dist = sorted(fold.distance(h.centroid) for h in at_rib)
+        assert dist == pytest.approx(sorted(arcs), abs=1.5), st.id
+        for h in at_rib:
+            # уздовж розмаху — товщина нервюри + посадка; площа — виступ × товщина
+            c = np.asarray(h.centroid.coords[0])
+            along = h.intersection(LineString([c, c + d * 20]))
+            assert 2 * along.length == pytest.approx(rib_t, abs=0.3)
+            assert h.area == pytest.approx(rib_t * project.settings.foam.rib_tab_length, rel=0.1)

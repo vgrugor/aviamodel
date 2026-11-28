@@ -11,6 +11,12 @@
 - лінія початку скосу верхньої обшивки на відстані ``foam.te_glue_width`` від ЗК
   (на цій ділянці верх сточується на клин і клеїться до низу).
 
+Пази (задача 10): наскрізні, зверху й знизу на лінії кожної проміжної нервюри, під її
+виступи (``foam_ribs.tab_range``): довжина виступу + посадка вздовж контуру, товщина
+нервюри + посадка вздовж розмаху. Положення — на твірних розгортки: частка дуги
+контуру однакова на всіх станціях панелі (той самий профіль), частка вздовж розмаху —
+за Y станції.
+
 Права й ліва обшивки — дзеркальні окремі деталі (``…-R``/``…-L``): скотч на одному
 боці листа, тож перевертати вирізану деталь не можна.
 
@@ -22,6 +28,7 @@ from __future__ import annotations
 import numpy as np
 from shapely import affinity
 from shapely.geometry import Polygon
+from shapely.ops import unary_union
 
 from ..config import Project
 from ..config.models import SheetMaterial
@@ -92,6 +99,62 @@ def _point_at(edge: np.ndarray, dist_from_end: float) -> np.ndarray:
     return np.array([np.interp(dist_from_end, s, rev[:, k]) for k in range(2)])
 
 
+def _index_at_u(curve: np.ndarray, lo: int, hi: int, u: float) -> float:
+    """Дробовий індекс точки контуру з координатою u на ділянці [lo, hi]."""
+    seg = curve[lo : hi + 1, 0]
+    idx = np.arange(lo, hi + 1, dtype=float)
+    order = np.argsort(seg)
+    return float(np.interp(u, seg[order], idx[order]))
+
+
+def _at(edge: np.ndarray, k: float) -> np.ndarray:
+    i = int(np.clip(np.floor(k), 0, len(edge) - 2))
+    f = k - i
+    return (1 - f) * edge[i] + f * edge[i + 1]
+
+
+def tab_slots(
+    project: Project,
+    wing: WingGeometry,
+    sts: list[RibStation],
+    a2: np.ndarray,
+    b2: np.ndarray,
+) -> list[Polygon]:
+    """Наскрізні пази під виступи нервюр у системі розгортки (a2 — перша станція панелі,
+    b2 — остання)."""
+    from .foam_ribs import tab_range
+
+    wm = project.spec.wing.materials
+    skin = project.materials[wm.skin]
+    assert isinstance(skin, SheetMaterial)
+    cl = skin.laser.fit_clearance
+    y0, y1 = sts[0].y, sts[-1].y
+    out = []
+    for st in sts[1:-1]:
+        r = tab_range(project, wing, st)
+        if r is None:
+            continue
+        rib = project.materials[wm.heavy_rib if st.heavy else wm.rib]
+        assert isinstance(rib, SheetMaterial)
+        w = rib.thickness.measured + cl
+        t = (st.y - y0) / (y1 - y0)
+        curve = wrap_curve_2d(st)
+        le = N_SIDE - 1
+        u0, u1 = r[0] - cl / 2, r[1] + cl / 2
+        for lo, hi in ((0, le), (le, len(curve) - 1)):  # низ, верх
+            k0, k1 = sorted((_index_at_u(curve, lo, hi, u0), _index_at_u(curve, lo, hi, u1)))
+            ks = np.linspace(k0, k1, 6)
+            side_a, side_b = [], []
+            for k in ks:
+                pa, pb = _at(a2, k), _at(b2, k)
+                d = (pb - pa) / np.linalg.norm(pb - pa)
+                c = (1 - t) * pa + t * pb
+                side_a.append(c - d * w / 2)
+                side_b.append(c + d * w / 2)
+            out.append(Polygon(np.vstack([side_a, side_b[::-1]])).buffer(0))
+    return out
+
+
 def build_wrap_skin_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
     skin = project.materials[project.spec.wing.materials.skin]
     assert isinstance(skin, SheetMaterial)
@@ -117,6 +180,9 @@ def build_wrap_skin_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
             b2[:, 1] *= -1
 
         poly = Polygon(np.vstack([a2, b2[::-1]])).buffer(0)
+        slots = tab_slots(project, wing, sts, a2, b2)
+        if slots:
+            poly = poly.difference(unary_union(slots))
         le = N_SIDE - 1
         fold = np.vstack([a2[le], b2[le]])
         bevel = np.vstack([_point_at(a2, glue), _point_at(b2, glue)])

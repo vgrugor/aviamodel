@@ -2,11 +2,16 @@
 
 - Контур — профіль, зменшений на товщину обшивки по всьому периметру (обшивка
   обгортає і верх, і низ, і носок).
-- Спереду нервюра зрізана там, де її висота стає меншою за ``foam.rib_min_height``
-  (біля носка між обшивками місця немає, а зім'ята піна в згині займає решту).
-- Ззаду нервюра закінчується перед зоною склейки обшивки біля ЗК (``te_glue_width``).
+- Спереду нервюра йде до внутрішньої поверхні обшивки біля носка; ``foam.rib_nose_min_height``
+  > 0 зрізає носок там, де він нижчий.
+- Ззаду нервюра йде до місця, де сходяться обшивки (тонкий хвостик лишається), але не
+  далі зони склейки біля ЗК (``te_glue_width``); ``foam.rib_tail_min_height`` > 0
+  зрізає хвостик там, де він нижчий.
 - Проріз «у замок» під стінку лонжерона: зверху до середини висоти нервюри на
   ``foam.spar_position``; стінка має проріз знизу до середини (задача 04).
+- Виступи (задача 10): на проміжних нервюрах (не корінь, злам, кінець — там краї
+  обшивки) по виступу зверху й знизу позаду стінки лонжерона, урівень із зовнішньою
+  поверхнею; заходять у наскрізні пази обшивки (``wrap_skin``).
 - Стапельних ніжок немає; закрутка завжди 0 (валідація).
 - Нервюра зламу подвійна — кількість уже подвоєна в ``geometry``.
 """
@@ -20,7 +25,7 @@ from shapely.geometry.base import BaseGeometry
 
 from ..config import Project
 from ..config.models import SheetMaterial
-from ..geometry import RibStation, WingGeometry
+from ..geometry import RibStation, StationKind, WingGeometry
 from .label import fit_label
 from .part import Part2D
 
@@ -39,7 +44,9 @@ def _height_at(poly: BaseGeometry, u: float) -> float:
 
 
 def front_cut(inner: BaseGeometry, chord: float, min_height: float) -> float:
-    """Найменше u, де висота внутрішнього контуру ≥ min_height."""
+    """Найменше u, де висота внутрішнього контуру ≥ min_height (0 — без зрізу)."""
+    if min_height <= 0:
+        return -BIG
     for u in np.linspace(0.0, 0.5 * chord, 400):
         if _height_at(inner, u) >= min_height:
             return float(u)
@@ -48,7 +55,10 @@ def front_cut(inner: BaseGeometry, chord: float, min_height: float) -> float:
 
 def rear_cut(inner: BaseGeometry, chord: float, min_height: float, limit: float) -> float:
     """Найбільше u ≤ limit, де висота внутрішнього контуру ≥ min_height (хвостик нервюри
-    перед місцем, де обшивки сходяться, тонший за мінімум — зрізається)."""
+    перед місцем, де обшивки сходяться, тонший за мінімум — зрізається). При
+    ``min_height`` = 0 — просто ``limit``: контур сам закінчується, де сходяться обшивки."""
+    if min_height <= 0:
+        return limit
     for u in np.linspace(limit, 0.3 * chord, 400):
         if _height_at(inner, u) >= min_height:
             return float(u)
@@ -71,12 +81,32 @@ def foam_rib_body(
     c = st.chord
     base = Polygon(st.airfoil.loop() * c).buffer(0)
     inner = base.buffer(-skin, join_style="round", quad_segs=8)
-    u0 = front_cut(inner, c, fs.rib_min_height)
-    u1 = rear_cut(inner, c, fs.rib_min_height, c - fs.te_glue_width)
+    u0 = front_cut(inner, c, fs.rib_nose_min_height)
+    u1 = rear_cut(inner, c, fs.rib_tail_min_height, c - fs.te_glue_width)
     body = inner.intersection(box(u0, -BIG, u1, BIG))
     body = affinity.rotate(body, -st.twist_deg, origin=(c, 0.0))
     body = affinity.scale(body, 1.0, st.v_scale, origin=(0.0, 0.0))
     return body, wing.spar_position * c
+
+
+def tab_range(project: Project, wing: WingGeometry, st: RibStation) -> tuple[float, float] | None:
+    """(u0, u1) виступів нервюри вздовж хорди або ``None`` — нервюра без виступів."""
+    fs = project.settings.foam
+    if fs.rib_tab_length <= 0 or st.kind is not StationKind.fill:
+        return None
+    uc = wing.spar_position * st.chord + fs.rib_tab_offset
+    return uc - fs.rib_tab_length / 2, uc + fs.rib_tab_length / 2
+
+
+def rib_tabs(project: Project, wing: WingGeometry, st: RibStation) -> BaseGeometry | None:
+    """Смуга профілю на ділянці виступів: разом із тілом нервюри дає виступи зверху й
+    знизу до зовнішньої поверхні (фізичні координати площини нервюри)."""
+    r = tab_range(project, wing, st)
+    if r is None:
+        return None
+    outer = Polygon(st.airfoil.loop() * st.chord).buffer(0)
+    outer = affinity.scale(outer, 1.0, st.v_scale, origin=(0.0, 0.0))
+    return outer.intersection(box(r[0], -BIG, r[1], BIG))
 
 
 def build_foam_rib_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
@@ -121,6 +151,17 @@ def build_foam_rib_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
             warnings.append(
                 f"{st.id}: проріз під стінку розрізав нервюру — залишено більшу частину"
             )
+        tabs = rib_tabs(project, wing, st)
+        if tabs is not None:
+            r = tab_range(project, wing, st)
+            assert r is not None
+            mw = project.settings.parts.min_web
+            if r[0] < u + w / 2 + mw or r[1] > body.bounds[2] - mw:
+                warnings.append(
+                    f"{st.id}: виступ не вміщується між стінкою й хвостиком — без виступів"
+                )
+            else:
+                outline = outline.union(tabs)
         label = fit_label(st.id, outline, th)
         if not label:
             warnings.append(f"{st.id}: напис не вміщується — не гравіюється")
@@ -130,8 +171,20 @@ def build_foam_rib_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
         aft = st.airfoil.x[(th_curve < 2 * skin) & (st.airfoil.x > 0.3)]
         if aft.size:
             meets.append((1 - aft.min()) * st.chord)
-        part = Part2D(st.id, mat.id, outline, label, grain, (), st.quantity)
-        warnings += thin_web_warnings(part, project.settings.parts.min_web)
+        # тонкі носок і хвостик лишаються свідомо (rib_nose/tail_min_height) — перемички
+        # там не перевіряємо
+        mw = project.settings.parts.min_web
+        fs = project.settings.foam
+        inner = Polygon(st.airfoil.loop() * st.chord).buffer(0).buffer(-skin)
+        u_a = front_cut(inner, st.chord, mw) if fs.rib_nose_min_height < mw else -BIG
+        u_b = (
+            rear_cut(inner, st.chord, mw, st.chord - fs.te_glue_width)
+            if fs.rib_tail_min_height < mw
+            else BIG
+        )
+        checked = outline.intersection(box(u_a, -BIG, u_b, BIG))
+        part = Part2D(st.id, mat.id, checked, label, grain, (), st.quantity)
+        warnings += thin_web_warnings(part, mw)
         out.append(Part2D(st.id, mat.id, outline, label, grain, tuple(warnings), st.quantity))
     glue = project.settings.foam.te_glue_width
     if meets and max(meets) > glue + 1 and out:
