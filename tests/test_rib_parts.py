@@ -46,7 +46,7 @@ def test_part_set_and_quantities(built):
 
 def test_slot_width_is_cap_plus_clearance(built):
     project, wing, ribs = built
-    cap = project.materials["pine-5x3"].section
+    cap = project.materials[project.spec.wing.materials.spar_cap].section
     clearance = project.materials["balsa-2"].laser.fit_clearance
     rib = ribs["W-R05"]
     st = station(wing, "W-R05")
@@ -63,7 +63,7 @@ def test_slot_width_is_cap_plus_clearance(built):
 
 def test_slot_bottom_matches_cap_axis(built):
     project, wing, ribs = built
-    cap_h = project.materials["pine-5x3"].section.height
+    cap_h = project.materials[project.spec.wing.materials.spar_cap].section.height
     rib = ribs["W-R05"]
     st = station(wing, "W-R05")
     ((u, w_top), _), ((_, w_bot), _) = _cap_centers(_ctx(project, wing), st)
@@ -150,8 +150,14 @@ def test_labels_inside_parts(built):
             assert rib.outline.contains(LineString(stroke))
 
 
-def test_thin_tip_webs_reported(built):
+def test_example_ribs_have_no_thin_webs(built):
     _, _, ribs = built
+    assert not any("перемичка" in w for r in ribs.values() for w in r.warnings)
+
+
+def test_thin_tip_webs_reported(example_dir):
+    # соснові полиці 5×3 біля законцівки лишають між пазами 0.4–2 мм
+    _, _, ribs = build(example_dir, lambda d: d["wing"]["materials"].update(spar_cap="pine-5x3"))
     flagged = {r.id for r in ribs.values() if any("перемичка" in w for w in r.warnings)}
     assert flagged == {"W-R13", "W-R14", "W-R15"}
 

@@ -74,3 +74,17 @@ materials:
     stock: rod
     diameter: 2
     length: 1000
+  - id: carbon-3x1
+    name: "Карбонова стрічка 3×1"
+    kind: carbon
+    density: 1550
+    stock: strip
+    section: {width: 3, height: 1}
+    length: 1000
+  - id: carbon-5x1
+    name: "Карбонова стрічка 5×1"
+    kind: carbon
+    density: 1550
+    stock: strip
+    section: {width: 5, height: 1}
+    length: 1000

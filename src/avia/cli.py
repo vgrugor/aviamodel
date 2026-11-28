@@ -16,9 +16,19 @@ from .airfoil import (
 from .config import ConfigError, Issue, load_project
 from .config.models import SheetMaterial
 from .export.dxf import SheetLayout, write_sheet_dxf
-from .geometry import build_fuselage, build_wing
+from .geometry import build_fuselage, build_tail, build_wing
+from .mass import Placement, balance, by_group, mass_items
+from .mass import total as mass_total
 from .nesting import place_single, stack_vertical
-from .parts2d import build_fuselage_parts, build_rib_parts, make_comb, make_rib, make_tab_sample
+from .parts2d import (
+    build_fuselage_parts,
+    build_rib_parts,
+    build_tail_parts,
+    make_comb,
+    make_rib,
+    make_tab_sample,
+)
+from .structure import check_spar, propose_caps
 
 
 def _report(issues: list[Issue]) -> int:
@@ -49,9 +59,11 @@ def _design(args: argparse.Namespace) -> int:
     # кути установки поки 0 — їх визначатиме sizing (задача 13)
     fuselage = build_fuselage(project, library.get(spec.wing.root_airfoil))
     fus_parts = build_fuselage_parts(project, fuselage)
+    tail = build_tail(project, fuselage)
+    tail_parts = build_tail_parts(project, tail)
     margin = project.settings.nesting.sheet_margin
-    warnings = list(wing.warnings) + list(fuselage.warnings)
-    for group, parts in (("ribs", ribs), ("fuselage", fus_parts)):
+    warnings = list(wing.warnings) + list(fuselage.warnings) + list(tail.warnings)
+    for group, parts in (("ribs", ribs), ("fuselage", fus_parts), ("tail", tail_parts)):
         for part in parts:
             warnings += part.warnings
             material = project.materials[part.material]
@@ -68,6 +80,70 @@ def _design(args: argparse.Namespace) -> int:
     print(f"  нервюр: {len(ribs)} типів, {total} шт. → {out / 'ribs'}")
     total_f = sum(p.quantity for p in fus_parts)
     print(f"  фюзеляж: {len(fus_parts)} типів, {total_f} шт. → {out / 'fuselage'}")
+    print(f"  оперення: {len(tail_parts)} деталей → {out / 'tail'}")
+    for cs, name in ((tail.stab, "руль висоти"), (tail.fin, "руль напрямку")):
+        print(
+            f"    {name}: ±{cs.throw_deg:g}°, плече кабанчика {cs.horn_arm:.1f} мм, "
+            f"скіс {cs.bevel:.2f} мм"
+        )
+    for rod in tail.pushrods:
+        print(f"    тяга {rod.id}: {rod.length:.0f} мм ({rod.material})")
+
+    items = mass_items(
+        project,
+        wing,
+        ribs,
+        fuselage,
+        fus_parts,
+        tail,
+        tail_parts,
+        Placement(0.0, float(fuselage.top(0.0))),
+    )
+    m0, cg0 = mass_total(items)
+    groups = {
+        "wing": "крило",
+        "fuselage": "фюзеляж",
+        "tail": "оперення",
+        "components": "компоненти",
+        "covering": "обтяжка",
+        "glue": "клей",
+    }
+    print(f"  маса без баласту: {m0:.0f} г, ЦТ x = {cg0[0]:.1f} мм")
+    print("    " + ", ".join(f"{groups.get(k, k)} {v:.0f} г" for k, v in by_group(items).items()))
+    if args.cg is not None:
+        res = balance(items, fuselage, args.cg)
+        print(
+            f"  балансування на x = {args.cg:g} мм: баласт {res.ballast:.0f} г, "
+            f"маса {res.mass:.0f} г, ЦТ x = {res.cg[0]:.1f} мм"
+        )
+        for cid, x in res.positions.items():
+            print(f"    {cid}: x = {x:.0f} мм")
+        warnings += list(res.warnings)
+        m_design = res.mass
+    else:
+        m_design = m0
+
+    spar = check_spar(project, wing, m_design)
+    sf = project.settings.structure.safety_factor
+    print(
+        f"  лонжерон {spar.material}: n = {spar.load_factor:g}, підйомна сила {spar.lift:.0f} Н, "
+        f"M корінь {spar.stations[0].moment / 1000:.1f} Н·м"
+    )
+    verdict = "✅" if spar.ok else "❌"
+    print(
+        f"    {verdict} мін. запас {spar.min_margin:+.0%} "
+        f"(y = {spar.min_margin_y:.0f} мм, k = {sf:g}), "
+        f"перемичка нервюр {spar.min_rib_web:.1f} мм"
+        + (f", стінка {spar.min_web_margin:+.0%}" if spar.min_web_margin is not None else "")
+    )
+    warnings += list(spar.warnings)
+    if not spar.ok:
+        options = propose_caps(project, wing, m_design)
+        if options:
+            names = ", ".join(f"{mid} ({g:.1f} г/м)" for mid, _, g in options[:3])
+            print(f"    рейки, що проходять: {names}")
+        else:
+            print("    жодна рейка з materials не проходить — додайте міцнішу або нижчу")
     for warning in warnings:
         print(f"Попередження: {warning}", file=sys.stderr)
     print(f"Результати: {out}")
@@ -211,6 +287,9 @@ def build_parser() -> argparse.ArgumentParser:
     design = sub.add_parser("design", help="розрахувати модель і згенерувати out/")
     design.add_argument("project", help="шлях до project.yaml")
     design.add_argument("--out", help="тека результатів (за замовчуванням out/ поруч з проєктом)")
+    design.add_argument(
+        "--cg", type=float, help="цільовий ЦТ x, мм (поки вручну; далі його дасть sizing)"
+    )
     design.set_defaults(func=_design)
 
     rib = sub.add_parser("rib", help="одна нервюра в DXF (перевірка ланцюжка до лазера)")

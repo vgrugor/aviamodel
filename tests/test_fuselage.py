@@ -151,9 +151,15 @@ def test_dowel_holes_in_sides(fus):
         assert maxx - minx == pytest.approx(d, abs=0.01)
 
 
-def test_stab_beyond_fuselage_warns(example_dir):
-    _, _, fg, _ = setup(example_dir, lambda d: d["tail"]["stabilizer"].update(x_le=820))
-    assert any("виходить за кінець" in w for w in fg.warnings)
+def test_fuselage_under_elevator_warns(example_dir):
+    _, _, fg, _ = setup(example_dir, lambda d: d["tail"]["stabilizer"].update(x_le=700))
+    assert any("заходить під руль висоти" in w for w in fg.warnings)
+
+
+def test_stab_seat_clipped_at_fuselage_end(fus):
+    _, _, fg, _ = fus
+    assert fg.stab_x1 == fg.x_end
+    assert not fg.warnings
 
 
 def test_side_plan_mismatch_rejected(example_dir):

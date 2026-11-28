@@ -36,6 +36,25 @@ fuselage:
   dowel_offset: 15           # штир попереду ПК і позаду ЗК, мм
   dowel_drop: 7              # центр штиря нижче верхнього краю борту, мм
 
+tail:
+  elevator_chord_fraction: 0.30  # руль висоти — частка хорди стабілізатора
+  rudder_chord_fraction: 0.35    # руль напрямку — частка хорди кіля
+  elevator_throw_deg: 15         # максимальне відхилення руля висоти
+  rudder_throw_deg: 30
+  hinge_gap: 0.4                 # зазор шарніра, мм
+  hinge_pitch: 60                # крок міток під CA-петлі, мм
+  horn_base_length: 20           # основа кабанчика, мм
+  horn_hole_diameter: 1.6        # отвір під тягу / Z-згин, мм
+  thickness_by_area:             # рекомендована товщина листа оперення за площею
+    - {max_area: 4.0, thickness: 3.0}     # дм² → мм (емпірично, уточнюйте)
+    - {max_area: 7.0, thickness: 4.0}
+    - {max_area: 1000, thickness: 5.0}
+
+servo:
+  arm_radius: 10                 # плече качалки, мм
+  throw_deg: 40                  # хід качалки в кожен бік
+  cutout_clearance: 0.3          # зазор вирізу під корпус серво, мм
+
 build:
   glue_factor: 0.10          # маса клею як частка маси дерев'яних деталей
   covering_g_per_dm2: 0.35   # термоплівка, г/дм²
@@ -43,6 +62,18 @@ build:
 structure:
   load_factor: 6.0           # розрахункове перевантаження (запуск з банджі)
   safety_factor: 1.5
+  # довідкові значення для деревини середньої густини, МПа — уточнюйте для своїх матеріалів
+  compressive_strength:      # стиск уздовж волокон (полиця лонжерона ламається саме так)
+    balsa: 8
+    pine: 35
+    basswood: 30
+    plywood: 30
+    carbon: 600
+  shear_strength:            # зсув (стінки лонжерона)
+    balsa: 1.5
+    plywood: 5
+    basswood: 4
+    pine: 6
 
 sizing:
   max_iterations: 50

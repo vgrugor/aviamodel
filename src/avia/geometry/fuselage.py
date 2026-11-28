@@ -114,6 +114,16 @@ class FuselageGeometry:
     def s_bottom(self, x: Array | float) -> Array:
         return np.interp(x, self._x, self._s_bottom)
 
+    def x_of_s(self, s: Array | float) -> Array:
+        """Обернена до ``s``: де по X лежить точка розгортки борту."""
+        return np.interp(s, self._s, self._x)
+
+    def x_of_s_top(self, s: Array | float) -> Array:
+        return np.interp(s, self._s_top, self._x)
+
+    def x_of_s_bottom(self, s: Array | float) -> Array:
+        return np.interp(s, self._s_bottom, self._x)
+
     def wall(self, x: float) -> float:
         return self.side_t + (self.doubler_t if x <= self.doubler_x_end + 1e-9 else 0.0)
 
@@ -184,10 +194,19 @@ def build_fuselage(
 
     # площадка стабілізатора
     stab = spec.tail.stabilizer
-    stab_x0, stab_x1 = stab.x_le, stab.x_le + stab.root_chord
-    if stab_x1 > x_end + 1e-9:
+    stab_x0 = stab.x_le
+    hinge_x = stab.x_le + (1 - project.settings.tail.elevator_chord_fraction) * stab.root_chord
+    # площадка — від ПК стабілізатора до кінця фюзеляжу або ЗК стабілізатора
+    stab_x1 = min(stab.x_le + stab.root_chord, x_end)
+    if stab_x0 >= x_end:
         warnings.append(
-            f"стабілізатор (до x={stab_x1:g}) виходить за кінець фюзеляжу (x={x_end:g})"
+            f"стабілізатор (x={stab_x0:g}) починається за кінцем фюзеляжу (x={x_end:g})"
+        )
+        stab_x1 = stab_x0
+    elif x_end > hinge_x + 1e-9:
+        warnings.append(
+            f"фюзеляж (до x={x_end:g}) заходить під руль висоти (шарнір x={hinge_x:.0f}) — "
+            "руль не відхилиться вниз; вкоротіть фюзеляж або посуньте стабілізатор"
         )
     in_stab = (x >= stab_x0) & (x <= stab_x1)
     z0 = float(np.interp(stab_x0, x, top))

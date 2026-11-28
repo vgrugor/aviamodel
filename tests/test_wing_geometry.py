@@ -105,7 +105,7 @@ def test_airfoil_interpolated_along_panel(example_dir):
 def test_spar_caps_inside_airfoil_under_sheeting(example_dir):
     project, w = load(example_dir)
     sheet = project.materials["balsa-1.5"].thickness.measured
-    cap = project.materials["pine-5x3"].section
+    cap = project.materials[project.spec.wing.materials.spar_cap].section
     root = w.stations[0]
     top = next(m for m in w.members if m.id == "W1-spar_cap_top")
     bottom = next(m for m in w.members if m.id == "W1-spar_cap_bottom")

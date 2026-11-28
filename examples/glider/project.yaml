@@ -29,7 +29,7 @@ wing:
   materials:
     rib: balsa-2
     heavy_rib: ply-1.5
-    spar_cap: pine-5x3
+    spar_cap: carbon-3x1
     shear_web: balsa-1.5
     leading_edge: balsa-sq-6
     trailing_edge: balsa-te-20x5
@@ -43,13 +43,13 @@ fuselage:
     - {x: -150, top: 18, bottom: -32}
     - {x: 0,    top: 18, bottom: -32}
     - {x: 200,  top: 16, bottom: -26}
-    - {x: 860,  top: 6,  bottom: -6}
+    - {x: 840,  top: 6,  bottom: -6}
   # зовнішня ширина в плані
   plan:
     - {x: -280, width: 34}
-    - {x: -100, width: 42}
-    - {x: 200,  width: 42}
-    - {x: 860,  width: 12}
+    - {x: -100, width: 44}
+    - {x: 200,  width: 44}
+    - {x: 840,  width: 12}
   materials:
     side: balsa-3
     former: ply-3
@@ -58,8 +58,8 @@ fuselage:
     deck: balsa-1.5
 
 tail:
-  stabilizer: {x_le: 720, root_chord: 110, tip_chord: 80, span: 400, sweep_deg: 5}
-  fin: {x_le: 740, root_chord: 120, tip_chord: 70, span: 150, sweep_deg: 25}
+  stabilizer: {x_le: 770, root_chord: 110, tip_chord: 80, span: 400, sweep_deg: 5}
+  fin: {x_le: 760, root_chord: 120, tip_chord: 70, span: 150, sweep_deg: 25}
   materials:
     stabilizer: balsa-3
     fin: balsa-3

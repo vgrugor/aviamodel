@@ -70,6 +70,35 @@ class FuselageSettings(Strict):
     dowel_drop: Positive
 
 
+class ThicknessRule(Strict):
+    max_area: Positive
+    """дм²."""
+    thickness: Positive
+    """Мінімальна рекомендована товщина листа, мм."""
+
+
+class TailSettings(Strict):
+    elevator_chord_fraction: Annotated[float, Field(gt=0, lt=1)]
+    rudder_chord_fraction: Annotated[float, Field(gt=0, lt=1)]
+    elevator_throw_deg: Annotated[float, Field(gt=0, le=45)]
+    rudder_throw_deg: Annotated[float, Field(gt=0, le=60)]
+    hinge_gap: Positive
+    """Зазор між нерухомою частиною і рулем, мм."""
+    hinge_pitch: Positive
+    """Крок міток під CA-петлі, мм."""
+    horn_base_length: Positive
+    horn_hole_diameter: Positive
+    thickness_by_area: Annotated[list[ThicknessRule], Field(min_length=1)]
+
+
+class ServoSettings(Strict):
+    arm_radius: Positive
+    """Плече качалки серво, мм."""
+    throw_deg: Annotated[float, Field(gt=0, le=90)]
+    """Хід качалки в кожен бік, градуси."""
+    cutout_clearance: NonNegative
+
+
 class BuildSettings(Strict):
     glue_factor: Fraction
     """Маса клею як частка маси дерев'яних деталей."""
@@ -81,6 +110,10 @@ class StructureSettings(Strict):
     load_factor: Positive
     """Розрахункове перевантаження n."""
     safety_factor: Annotated[float, Field(ge=1)]
+    compressive_strength: dict[str, Positive]
+    """Допустима міцність на стиск уздовж волокон за видом матеріалу, МПа."""
+    shear_strength: dict[str, Positive]
+    """Допустима міцність на зсув (стінки), МПа."""
 
 
 class SizingSettings(Strict):
@@ -142,6 +175,8 @@ class Settings(Strict):
     aero: AeroSettings
     parts: PartsSettings
     fuselage: FuselageSettings
+    tail: TailSettings
+    servo: ServoSettings
     build: BuildSettings
     structure: StructureSettings
     sizing: SizingSettings
