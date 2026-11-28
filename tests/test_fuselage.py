@@ -168,3 +168,20 @@ def test_side_plan_mismatch_rejected(example_dir):
     p.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
     with pytest.raises(ConfigError, match="тих самих x"):
         load_project(p)
+
+
+@pytest.mark.parametrize("inc_w", [3.0, 8.0])
+def test_no_step_behind_wing_te(example_dir, inc_w):
+    """За ЗК крила верх борту продовжується від висоти ЗК (без сходинки й «провалу» над
+    задньою частиною крила) і плавно йде до площадки стабілізатора, не вище за профіль."""
+    project, af, fg, _ = setup(example_dir, inc_w=inc_w)
+    chord = project.spec.wing.root_chord
+    sad = saddle_curve(af, chord, inc_w, float(fg.top(0.0)))
+    x_te = float(sad[:, 0].max())
+    z_te = float(sad[np.argmax(sad[:, 0]), 1])
+    assert float(fg.top_edge(x_te + 0.5)) == pytest.approx(z_te, abs=0.3)
+    xs = np.linspace(x_te + 0.5, fg.stab_x0 - 0.5, 50)
+    edge = fg.top_edge(xs)
+    assert np.all(edge <= fg.top(xs) + 1e-9)
+    assert np.all(np.diff(edge) > -0.5)  # без різких перепадів униз
+    assert np.all(np.abs(np.diff(edge)) < 1.0)  # і вгору

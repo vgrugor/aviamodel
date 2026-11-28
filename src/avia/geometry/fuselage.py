@@ -236,6 +236,16 @@ def build_fuselage(
             f"фюзеляж (до x={x_end:g}) заходить під руль висоти (шарнір x={hinge_x:.0f}) — "
             "руль не відхилиться вниз; вкоротіть фюзеляж або посуньте стабілізатор"
         )
+    # за крилом верх борту йде прямою від висоти ЗК крила до площадки стабілізатора (не вище
+    # за профіль): крило з великим кутом установки опускає ЗК нижче лінії верху, і без цього
+    # за ЗК лишалася б сходинка, а над задньою частиною крила — «провал»
+    z_te = float(sz[-1])
+    if stab_x0 > sx[-1] + 1e-9:
+        aft = (x > sx[-1]) & (x < stab_x0)
+        z_st = float(np.interp(stab_x0, x, top))
+        line = z_te + (x[aft] - sx[-1]) * (z_st - z_te) / (stab_x0 - sx[-1])
+        top_edge[aft] = np.minimum(top[aft], line)
+
     in_stab = (x >= stab_x0) & (x <= stab_x1)
     z0 = float(np.interp(stab_x0, x, top))
     top_edge[in_stab] = z0 - (x[in_stab] - stab_x0) * math.tan(math.radians(stab_incidence_deg))

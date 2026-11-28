@@ -225,22 +225,10 @@ def build_spar_web_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
     hi = np.array([p[4] for p in prof])
     y_lo = np.array([p[5] for p in prof])
     y_hi = np.array([p[6] for p in prof])
-    # на кінцевих нервюрах стінка доходить до зовнішньої грані нервюри (а не до її
-    # середини — площини станції), щоб увійти в проріз «у замок» на всю товщину
-    oy_hi, o_hi, oy_lo, o_lo = y_hi.copy(), hi.copy(), y_lo.copy(), lo.copy()
-    for end, inner in ((0, 1), (-1, -2)):
-        st_end = prof[end][0]
-        half = 0.5 * _sheet(project, wm.heavy_rib if st_end.heavy else wm.rib).thickness.measured
-        en = np.array(prof[end][7]) / np.hypot(*prof[end][7])
-        n = np.array([en[1], -en[0]])  # нормаль площини нервюри в (Y, Z)
-        if np.dot(n, [ys[end] - ys[inner], mid[end] - mid[inner]]) < 0:
-            n = -n
-        oy_hi[end] += n[0] * half
-        o_hi[end] += n[1] * half
-        oy_lo[end] += n[0] * half
-        o_lo[end] += n[1] * half
+    # кінці стінки — на площинах кінцевих станцій: це зовнішні грані кінцевих нервюр (вони
+    # стоять усередині обшивки), тож стінка входить у їхній проріз на всю товщину
     outline = Polygon(
-        np.vstack([np.column_stack([oy_hi, o_hi]), np.column_stack([oy_lo[::-1], o_lo[::-1]])])
+        np.vstack([np.column_stack([y_hi, hi]), np.column_stack([y_lo[::-1], lo[::-1]])])
     ).buffer(0)
 
     # «у замок»: прорізи знизу до середини на кожній нервюрі, уздовж нервюри (на вусі з V
@@ -259,6 +247,11 @@ def build_spar_web_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
         perp = np.array([e[1], -e[0]])
         p_lo = np.array([ylo, z_lo]) - e * 1.0
         p_mid = np.array([y, z_mid])
+        if st.kind is StationKind.tip:
+            # кінцева нервюра — усередині обшивки: центр прорізу на t/2 ближче до кореня
+            out_dir = perp if perp[0] * y > 0 else -perp
+            p_lo = p_lo - out_dir * t / 2
+            p_mid = p_mid - out_dir * t / 2
         slots.append(
             Polygon(
                 [

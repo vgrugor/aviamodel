@@ -156,20 +156,27 @@ def test_spar_tab_length_zero_disables(example_dir):
 
 
 def test_web_end_fills_tip_rib_slot(webs):
-    """Стінка доходить до зовнішньої грані кінцевої нервюри: верхня половина входить у
-    проріз нервюри на всю її товщину (а не лише до середньої площини)."""
+    """Кінцева нервюра стоїть усередині обшивки (зовнішня грань — на площині станції).
+    Стінка доходить до цієї грані, а її верхня половина заповнює проріз нервюри на всю
+    товщину: від −t до 0 від площини станції."""
     import numpy as np
 
     project, wing, parts = webs
     whole = unary_union([p.outline for p in parts])
     st, y, lo, mid, hi, _, _, en = web_profile(project, wing)[-1]
-    half = 0.5 * project.materials["xps-4.5"].thickness.measured
+    t = project.materials["xps-4.5"].thickness.measured
     en = np.array(en) / np.hypot(*en)
     n = np.array([en[1], -en[0]])
     n = n if n[0] > 0 else -n  # назовні від кореня
     for sign in (1.0, -1.0):  # обидві законцівки
         pts = np.array(whole.exterior.coords) * [sign, 1.0]
         rel = pts - [y, mid]
-        top = rel[rel @ en > 0.5]
-        assert (top @ n).max() == pytest.approx(half, abs=0.05)
-        assert (rel @ n).max() <= half + 0.05  # не виходить за нервюру
+        assert (rel @ n).max() == pytest.approx(0.0, abs=0.05)  # кінець — на грані нервюри
+        # верхня половина — суцільна на всю товщину нервюри
+        for d in (-t + 0.3, -t / 2, -0.3):
+            q = np.array([y, mid]) + n * d + en * 0.5 * (hi - mid)
+            assert whole.contains(Point(sign * q[0], q[1])), d
+        # нижня половина — проріз під нервюру на всю її товщину
+        for d in (-t + 0.3, -t / 2, -0.3):
+            q = np.array([y, mid]) + n * d - en * 0.5 * (mid - lo)
+            assert not whole.contains(Point(sign * q[0], q[1])), d

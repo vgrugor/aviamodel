@@ -116,10 +116,13 @@ def _wing_bodies(asm: Assembly) -> list[Body]:
     for part in asm.ribs:
         st = stations[part.id[:5]]
         t = _thickness(asm, part)
-        n = np.cross(_E_X, st.e_n)
+        n = np.cross(_E_X, st.e_n)  # усередину крила (до кореня) для правої половини
+        # кінцева нервюра — усередині обшивки: її зовнішня грань на краю обшивки (площині
+        # станції), а не середина (інакше половина товщини виступала б назовні)
+        shift = 0.0 if st.kind is StationKind.tip else t / 2
 
-        def mapping(v: Array, st=st, n=n, t=t) -> Array:  # noqa: ANN001
-            return st.origin + v[:, :1] * _E_X + v[:, 1:2] * st.e_n + (v[:, 2:3] - t / 2) * n
+        def mapping(v: Array, st=st, n=n, shift=shift) -> Array:  # noqa: ANN001
+            return st.origin + v[:, :1] * _E_X + v[:, 1:2] * st.e_n + (v[:, 2:3] - shift) * n
 
         mesh = _extrude(part, t, mapping)
         mesh.apply_transform(w2m)
@@ -540,10 +543,13 @@ def _foam_wing_bodies(asm: Assembly) -> list[Body]:
                     part.quantity // 2,
                 )
             continue
-        n = np.cross(_E_X, st.e_n)
+        n = np.cross(_E_X, st.e_n)  # усередину крила (до кореня) для правої половини
+        # кінцева нервюра — усередині обшивки: її зовнішня грань на краю обшивки (площині
+        # станції), а не середина (інакше половина товщини виступала б назовні)
+        shift = 0.0 if st.kind is StationKind.tip else t / 2
 
-        def mapping(v: Array, st=st, n=n, t=t) -> Array:  # noqa: ANN001
-            return st.origin + v[:, :1] * _E_X + v[:, 1:2] * st.e_n + (v[:, 2:3] - t / 2) * n
+        def mapping(v: Array, st=st, n=n, shift=shift) -> Array:  # noqa: ANN001
+            return st.origin + v[:, :1] * _E_X + v[:, 1:2] * st.e_n + (v[:, 2:3] - shift) * n
 
         mesh = _extrude(part, t, mapping)
         mesh.apply_transform(w2m)

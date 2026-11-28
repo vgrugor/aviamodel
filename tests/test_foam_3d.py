@@ -97,3 +97,17 @@ def test_web_tabs_pass_through_skin_slots(foam, monkeypatch):
     monkeypatch.setattr(B, "_web_slot_boxes", lambda asm, panel: [])
     cols = find_collisions(build_bodies(asm))
     assert any({c.a[:5], c.b[:5]} & {"W-WEB"} and ("SKIN" in c.a or "SKIN" in c.b) for c in cols)
+
+
+def test_tip_rib_inside_skin(foam):
+    """Кінцева нервюра не виступає з обшивки: її зовнішня грань — на краю обшивки."""
+
+    _, asm, bodies = foam
+    b = {x.id: x for x in bodies}
+    tip = next(s for s in asm.wing.stations if s.kind.value == "tip")
+    pan = asm.wing.panels[-1]
+    rib = b[f"{tip.id}-R"].mesh.vertices
+    skin = b[f"W{pan.index + 1}-SKIN-R"].mesh.vertices
+    # уздовж розмаху панелі; допуск 0.3 мм покриває нахил через кут установки крила
+    e = pan.e_s
+    assert (rib @ e).max() <= (skin @ e).max() + 0.3
