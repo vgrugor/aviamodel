@@ -221,6 +221,8 @@ _MATERIAL_ROLES: dict[str, tuple[type, ...]] = {
     "tail.materials.horn": (SheetMaterial,),
     "tail.materials.servo_mount": (SheetMaterial,),
     "tail.materials.pushrod": (RodMaterial, StripMaterial),
+    "wing.materials.skin": (SheetMaterial,),
+    "wing.materials.spar_web": (SheetMaterial,),
 }
 
 _STOCK_NAME = {SheetMaterial: "sheet", StripMaterial: "strip", RodMaterial: "rod"}
@@ -241,6 +243,8 @@ def _check_references(
     issues: list[Issue] = []
     for role, allowed in _MATERIAL_ROLES.items():
         ref = _get(spec, role)
+        if ref is None:
+            continue  # необов'язкова роль (залежить від типу крила / покупних деталей)
         mat = materials.get(ref)
         if mat is None:
             issues.append(Issue(file, role, f"матеріал '{ref}' не знайдено в materials"))
@@ -256,6 +260,10 @@ def _check_references(
     ]
     refs.append(("components.receiver", spec.components.receiver, ComponentKind.receiver))
     refs.append(("components.battery", spec.components.battery, ComponentKind.battery))
+    if spec.components.horn:
+        refs.append(("components.horn", spec.components.horn, ComponentKind.horn))
+    if spec.components.servo_tray:
+        refs.append(("components.servo_tray", spec.components.servo_tray, ComponentKind.servo_tray))
     for path, ref, kind in refs:
         comp = components.get(ref)
         if comp is None:

@@ -27,7 +27,7 @@ from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
 
 from ..config import Project
-from ..config.models import SheetMaterial, StripMaterial
+from ..config.models import SheetMaterial, StripMaterial, WingConstruction
 from ..geometry import PanelGeom, RibStation, StationKind, StripMember, StripRole, WingGeometry
 from .label import fit_label
 from .part import Part2D
@@ -57,6 +57,10 @@ class _Ctx:
 
 
 def build_rib_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
+    if wing.construction is WingConstruction.foam_wrap:
+        from .foam_ribs import build_foam_rib_parts
+
+        return build_foam_rib_parts(project, wing)
     wm = project.spec.wing.materials
     mats = project.materials
     sheet = mats[wm.sheeting]

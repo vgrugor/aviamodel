@@ -99,6 +99,28 @@ class ServoSettings(Strict):
     cutout_clearance: NonNegative
 
 
+class FoamSettings(Strict):
+    te_glue_width: Positive
+    """Ширина склейки верху й низу обшивки біля ЗК, мм."""
+    spar_position: Annotated[float, Field(gt=0.1, lt=0.6)]
+    """Стінка лонжерона, частка хорди."""
+    spar_joint_offset: Positive
+    """Мінімальна відстань стику стінки від стиків обшивки (корінь, злами), мм."""
+    rib_min_height: Positive
+    """Нервюра спереду зрізається, де її висота менша за це, мм."""
+
+
+class TapeSettings(Strict):
+    width: Positive
+    thickness: Positive
+    """мм, з клеєм."""
+    g_per_dm2: Positive
+    tensile_n_per_cm: Positive
+    """Розривне зусилля на 1 см ширини, Н."""
+    overlap: NonNegative
+    """Перехлест сусідніх смуг, мм."""
+
+
 class BuildSettings(Strict):
     glue_factor: Fraction
     """Маса клею як частка маси дерев'яних деталей."""
@@ -194,6 +216,8 @@ class Settings(Strict):
     fuselage: FuselageSettings
     tail: TailSettings
     servo: ServoSettings
+    foam: FoamSettings
+    tape: TapeSettings
     build: BuildSettings
     structure: StructureSettings
     sizing: SizingSettings
@@ -298,6 +322,10 @@ class ComponentKind(StrEnum):
     receiver = "receiver"
     battery = "battery"
     switch = "switch"
+    horn = "horn"
+    """Покупний кабанчик (``holes`` — висоти отворів над поверхнею руля)."""
+    servo_tray = "servo_tray"
+    """Покупна рамка серво."""
     other = "other"
 
 
@@ -314,6 +342,14 @@ class Component(Strict):
     mass: Positive
     """Реальна маса, г."""
     size: Size3 | None = None
+    holes: list[Positive] = []
+    """Для кабанчика: висоти отворів над поверхнею руля, мм."""
+
+    @model_validator(mode="after")
+    def _horn_holes(self) -> Component:
+        if self.kind is ComponentKind.horn and not self.holes:
+            raise ValueError("кабанчик (kind: horn) має мати holes — висоти отворів, мм")
+        return self
 
 
 class ComponentsFile(Strict):
@@ -389,22 +425,71 @@ class WingPanel(Strict):
     """Профіль на кінці панелі; якщо не задано, такий самий, як на її початку."""
 
 
+class WingConstruction(StrEnum):
+    built_up = "built_up"
+    """Наборне: нервюри, рейки ПК/ЗК, полиці лонжерона, обшивка D-box (бальза)."""
+    foam_wrap = "foam_wrap"
+    """XPS: обгортальна обшивка зі скотчем, стінка лонжерона «у замок» (ADR-0008)."""
+
+
+# матеріали, обов'язкові для кожного типу крила
+WING_ROLES: dict[WingConstruction, tuple[str, ...]] = {
+    WingConstruction.built_up: (
+        "rib",
+        "heavy_rib",
+        "spar_cap",
+        "shear_web",
+        "leading_edge",
+        "trailing_edge",
+        "sheeting",
+        "dihedral_brace",
+    ),
+    WingConstruction.foam_wrap: ("rib", "heavy_rib", "skin", "spar_web"),
+}
+
+
 class WingMaterials(Strict):
+    """Обов'язковий набір залежить від ``wing.construction`` (див. ``WING_ROLES``)."""
+
     rib: str
     heavy_rib: str
-    spar_cap: str
-    shear_web: str
-    leading_edge: str
-    trailing_edge: str
-    sheeting: str
-    dihedral_brace: str
+    spar_cap: str | None = None
+    shear_web: str | None = None
+    leading_edge: str | None = None
+    trailing_edge: str | None = None
+    sheeting: str | None = None
+    dihedral_brace: str | None = None
+    skin: str | None = None
+    """foam_wrap: обгортальна обшивка."""
+    spar_web: str | None = None
+    """foam_wrap: стінка лонжерона."""
 
 
 class Wing(Strict):
+    construction: WingConstruction = WingConstruction.built_up
     root_chord: Positive
     root_airfoil: Annotated[str, Field(min_length=1)]
     panels: Annotated[list[WingPanel], Field(min_length=1, max_length=3)]
     materials: WingMaterials
+
+    @model_validator(mode="after")
+    def _construction(self) -> Wing:
+        missing = [r for r in WING_ROLES[self.construction] if getattr(self.materials, r) is None]
+        if missing:
+            raise ValueError(
+                f"для construction: {self.construction} потрібні матеріали: "
+                + ", ".join(f"materials.{r}" for r in missing)
+            )
+        if self.construction is WingConstruction.foam_wrap:
+            if len(self.panels) > 2:
+                raise ValueError("foam_wrap: не більше 2 панелей на половину крила")
+            twisted = [i for i, p in enumerate(self.panels) if p.twist_deg != 0]
+            if twisted:
+                raise ValueError(
+                    "foam_wrap: закрутка має бути 0 (XPS гнеться, кут не витримати) — "
+                    f"panels[{twisted[0]}].twist_deg"
+                )
+        return self
 
 
 class FuselageMaterials(Strict):
@@ -481,8 +566,10 @@ class Surface(Strict):
 class TailMaterials(Strict):
     stabilizer: str
     fin: str
-    horn: str
-    servo_mount: str
+    horn: str | None = None
+    """Матеріал вирізного кабанчика; або ``components.horn`` — покупний."""
+    servo_mount: str | None = None
+    """Матеріал вирізної рамки серво; або ``components.servo_tray`` — покупна."""
     pushrod: str
 
 
@@ -496,6 +583,10 @@ class ComponentRefs(Strict):
     servos: Annotated[list[str], Field(min_length=1)]
     receiver: str
     battery: str
+    horn: str | None = None
+    """Покупний кабанчик (замість ``tail.materials.horn``)."""
+    servo_tray: str | None = None
+    """Покупна рамка серво (замість ``tail.materials.servo_mount``)."""
 
 
 class AssemblyStep(Strict):
@@ -543,6 +634,29 @@ class ProjectSpec(Strict):
             unsupported.append(f"layout.tail: {self.layout.tail} (поки лише conventional)")
         if unsupported:
             raise ValueError("ще не підтримується: " + "; ".join(unsupported))
+        return self
+
+    @model_validator(mode="after")
+    def _made_or_bought(self) -> ProjectSpec:
+        pairs = (
+            (
+                "tail.materials.horn",
+                self.tail.materials.horn,
+                "components.horn",
+                self.components.horn,
+            ),
+            (
+                "tail.materials.servo_mount",
+                self.tail.materials.servo_mount,
+                "components.servo_tray",
+                self.components.servo_tray,
+            ),
+        )
+        for made_key, made, bought_key, bought in pairs:
+            if (made is None) == (bought is None):
+                raise ValueError(
+                    f"вкажіть рівно одне: {made_key} (вирізати) або {bought_key} (покупний)"
+                )
         return self
 
     @model_validator(mode="after")

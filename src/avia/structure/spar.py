@@ -134,11 +134,14 @@ def check_spar(
     assert isinstance(cap, StripMaterial)
     warnings: list[str] = []
     allow = st.compressive_strength.get(cap.kind.value)
-    if allow is None:
+    unknown = allow is None
+    if unknown:
+        # без міцності матеріалу міцність не доведено — перевірка НЕ пройдена
         warnings.append(
-            f"немає міцності для виду '{cap.kind.value}' у settings.structure — перевірку пропущено"
+            f"немає міцності для виду '{cap.kind.value}' у settings.structure.compressive_strength"
+            " — лонжерон вважається непройденим"
         )
-        allow = math.inf
+        allow = 0.0
 
     half = wing.half_span
     lift = st.load_factor * mass_g * 1e-3 * G
@@ -156,7 +159,9 @@ def check_spar(
         vi, mi = float(np.interp(yi, y, v)), float(np.interp(yi, y, m))
         d = _cap_distance(wing, yi)
         sigma = cap_stress(mi, d, w, h)
-        margin = allow / (sigma * st.safety_factor) - 1 if sigma > 0 else math.inf
+        margin = (
+            allow / (sigma * st.safety_factor) - 1 if sigma > 0 else (-1.0 if unknown else math.inf)
+        )
         web_tau = web_margin = None
         if yi <= wing.panels[0].y1 + 1e-9:  # стінки — на центроплані
             web_h = d - h

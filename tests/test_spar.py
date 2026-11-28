@@ -106,6 +106,8 @@ def test_unknown_strength_kind_warns(example_dir):
     project, wing = load(example_dir)
     chk = check_spar(project, wing, 450.0, cap_material="steel-3x1")
     assert any("немає міцності" in w for w in chk.warnings)
+    # без міцності матеріалу міцність не доведено — не можна показувати ✅
+    assert not chk.ok and chk.min_margin < 0
 
 
 def test_design_reports_spar(example_dir, capsys):

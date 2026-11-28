@@ -1,0 +1,126 @@
+"""Обгортальна обшивка крила foam_wrap (ADR-0008).
+
+Одна розгортка на панель: від ЗК низу вздовж нижньої поверхні до носка, навколо
+нього і вздовж верхньої поверхні до ЗК верху. Довжина міряється по зовнішній
+поверхні профілю — скотч ззовні майже не розтягується, піна мнеться всередині
+згину. Твірні з'єднують точки з однаковою часткою довжини дуги окремо на нижній і
+верхній поверхні, тож лінія носка — одна твірна.
+
+Гравіювання (з внутрішнього боку — лист кладеться стороною зі скотчем донизу):
+- лінія згину по носку;
+- лінія початку скосу верхньої обшивки на відстані ``foam.te_glue_width`` від ЗК
+  (на цій ділянці верх сточується на клин і клеїться до низу).
+
+Права й ліва обшивки — дзеркальні окремі деталі (``…-R``/``…-L``): скотч на одному
+боці листа, тож перевертати вирізану деталь не можна.
+
+Система деталі: x — уздовж панелі, y — уздовж контуру профілю.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+from shapely import affinity
+from shapely.geometry import Polygon
+
+from ..config import Project
+from ..config.models import SheetMaterial
+from ..geometry import RibStation, WingGeometry
+from .label import fit_label
+from .part import Part2D
+from .unfold import unfold_ruled
+
+N_SIDE = 120
+"""Точок на кожній поверхні (низ і верх)."""
+TOLERANCE = 0.5
+
+
+def _arc_resample(pts: np.ndarray, n: int) -> np.ndarray:
+    seg = np.linalg.norm(np.diff(pts, axis=0), axis=1)
+    s = np.concatenate([[0.0], np.cumsum(seg)])
+    t = np.linspace(0.0, s[-1], n)
+    return np.column_stack([np.interp(t, s, pts[:, k]) for k in range(pts.shape[1])])
+
+
+def wrap_curve(st: RibStation, n_side: int = N_SIDE) -> np.ndarray:
+    """3D-контур станції: ЗК низу → носок → ЗК верху (2·n_side − 1 точок)."""
+    af, c = st.airfoil, st.chord
+    lower = np.column_stack([af.x[::-1] * c, af.lower[::-1] * c])  # ЗК → ПК
+    upper = np.column_stack([af.x * c, af.upper * c])  # ПК → ЗК
+    lo3 = _arc_resample(st.to_3d(lower), n_side)
+    up3 = _arc_resample(st.to_3d(upper), n_side)
+    return np.vstack([lo3, up3[1:]])
+
+
+def panel_stations(wing: WingGeometry, index: int) -> list[RibStation]:
+    p = wing.panels[index]
+    return [s for s in wing.stations if p.y0 - 1e-9 <= s.y <= p.y1 + 1e-9]
+
+
+def wrap_station_curves(wing: WingGeometry) -> dict[str, list[np.ndarray]]:
+    """Контури обшивки на всіх нервюрах панелі (для 3D-тіла)."""
+    return {
+        f"W{p.index + 1}-SKIN": [wrap_curve(st) for st in panel_stations(wing, p.index)]
+        for p in wing.panels
+    }
+
+
+def _point_at(edge: np.ndarray, dist_from_end: float) -> np.ndarray:
+    """Точка ламаної на відстані dist_from_end від її кінця (уздовж ламаної)."""
+    rev = edge[::-1]
+    seg = np.linalg.norm(np.diff(rev, axis=0), axis=1)
+    s = np.concatenate([[0.0], np.cumsum(seg)])
+    return np.array([np.interp(dist_from_end, s, rev[:, k]) for k in range(2)])
+
+
+def build_wrap_skin_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
+    skin = project.materials[project.spec.wing.materials.skin]
+    assert isinstance(skin, SheetMaterial)
+    th = project.settings.parts.engrave_text_height
+    glue = project.settings.foam.te_glue_width
+    grain = None if skin.grain == "none" else 0.0
+    parts = []
+    for p in wing.panels:
+        sts = panel_stations(wing, p.index)
+        a3, b3 = wrap_curve(sts[0]), wrap_curve(sts[-1])
+        unf = unfold_ruled(a3, b3)
+        a2, b2 = unf.a.copy(), unf.b.copy()
+
+        # розгортку показуємо з внутрішнього боку (скотч знизу): якщо розкладка зберегла
+        # орієнтацію «назовні = вгору», віддзеркалюємо
+        k = N_SIDE // 2  # середина нижньої поверхні
+        n_out = -sts[0].e_n  # назовні від нижньої поверхні — униз
+        s3 = np.dot(np.cross(b3[k] - a3[k], a3[k + 1] - a3[k]), n_out)
+        d1, d2 = b2[k] - a2[k], a2[k + 1] - a2[k]
+        s2 = d1[0] * d2[1] - d1[1] * d2[0]
+        if s3 * s2 > 0:
+            a2[:, 1] *= -1
+            b2[:, 1] *= -1
+
+        poly = Polygon(np.vstack([a2, b2[::-1]])).buffer(0)
+        le = N_SIDE - 1
+        fold = np.vstack([a2[le], b2[le]])
+        bevel = np.vstack([_point_at(a2, glue), _point_at(b2, glue)])
+
+        minx, miny = poly.bounds[0], poly.bounds[1]
+        poly = affinity.translate(poly, -minx, -miny)
+        lines = [ln - [minx, miny] for ln in (fold, bevel)]
+
+        pid = f"W{p.index + 1}-SKIN"
+        warnings = []
+        if unf.max_error > TOLERANCE:
+            warnings.append(
+                f"{pid}: поверхня не розгортається точно (похибка {unf.max_error:.2f} мм) — "
+                "обшивку доведеться підгонити"
+            )
+        label = fit_label(pid + "-R", poly, th, prefer="center")
+        right = Part2D(pid + "-R", skin.id, poly, (*lines, *label), grain, tuple(warnings), 1)
+        # ліва — дзеркало (x → −x), щоб скотч лишився з того самого боку листа
+        lpoly = affinity.scale(poly, -1.0, 1.0, origin=(0, 0))
+        lmin = lpoly.bounds[0]
+        lpoly = affinity.translate(lpoly, -lmin, 0)
+        llines = [np.column_stack([-ln[:, 0] - lmin, ln[:, 1]]) for ln in lines]
+        llabel = fit_label(pid + "-L", lpoly, th, prefer="center")
+        left = Part2D(pid + "-L", skin.id, lpoly, (*llines, *llabel), grain, tuple(warnings), 1)
+        parts += [right, left]
+    return parts

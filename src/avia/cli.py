@@ -121,7 +121,8 @@ def _design(args: argparse.Namespace) -> int:
         print(f"  порада: {sug}")
 
     margin = project.settings.nesting.sheet_margin
-    warnings = list(result.warnings) + list(asm.wing.warnings) + list(asm.fuselage.warnings)
+    warnings = list(result.warnings) + list(asm.notes) + list(asm.wing.warnings)
+    warnings += list(asm.fuselage.warnings)
     warnings += list(asm.tail.warnings) + list(st.spar.warnings) + list(st.balance.warnings)
     min_web = project.settings.parts.min_web
     pieces = []

@@ -42,6 +42,8 @@ class Assembly:
     tail_parts: list[Part2D]
     wing_incidence_deg: float
     stab_incidence_deg: float
+    notes: tuple[str, ...] = ()
+    """Попередження деталей, які не вдалося побудувати (наприклад, нервюра не вміщується)."""
 
     @property
     def wing_le_z(self) -> float:
@@ -68,13 +70,18 @@ def assemble(
     project: Project, library: AirfoilLibrary, wing_inc: float, stab_inc: float
 ) -> Assembly:
     wing = build_wing(project, library)
-    ribs = build_rib_parts(project, wing)
+    built = build_rib_parts(project, wing)
+    # кількість 0 — деталь не вміщується (foam_wrap): прибрати, а попередження зберегти
+    ribs = [r for r in built if r.quantity > 0]
+    notes = tuple(w for r in built if r.quantity == 0 for w in r.warnings)
     sheeting = build_sheeting_parts(project, wing)
     fg = build_fuselage(project, library.get(project.spec.wing.root_airfoil), wing_inc, stab_inc)
     fparts = build_fuselage_parts(project, fg)
     tg = build_tail(project, fg)
     tparts = build_tail_parts(project, tg)
-    return Assembly(project, wing, ribs, sheeting, fg, fparts, tg, tparts, wing_inc, stab_inc)
+    return Assembly(
+        project, wing, ribs, sheeting, fg, fparts, tg, tparts, wing_inc, stab_inc, notes
+    )
 
 
 # ------------------------------------------------------------ аеродинаміка

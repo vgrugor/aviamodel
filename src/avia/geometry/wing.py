@@ -16,7 +16,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
 import numpy as np
@@ -24,7 +24,7 @@ from numpy.typing import NDArray
 
 from ..airfoil import Airfoil, AirfoilLibrary, interpolate
 from ..config import Project
-from ..config.models import StripMaterial
+from ..config.models import StripMaterial, WingConstruction
 
 Vec = NDArray[np.float64]
 
@@ -178,7 +178,9 @@ class WingGeometry:
     members: tuple[StripMember, ...]
     braces: tuple[DihedralBrace, ...]
     spar_position: float
+    """Частка хорди лонжерона (built_up — полиці, foam_wrap — стінка)."""
     warnings: tuple[str, ...] = field(default=())
+    construction: WingConstruction = WingConstruction.built_up
 
     @property
     def half_span(self) -> float:
@@ -368,6 +370,21 @@ def build_wing(project: Project, library: AirfoilLibrary) -> WingGeometry:
     s = project.settings.wing
     panels = build_panels(project, library)
     stations = build_stations(panels, s.rib_pitch_max)
+    if project.spec.wing.construction is WingConstruction.foam_wrap:
+        # XPS: рейок і накладок V немає; нервюра зламу подвійна (ADR-0008)
+        stations = tuple(
+            replace(st, quantity=2 * st.quantity) if st.kind is StationKind.brk else st
+            for st in stations
+        )
+        return WingGeometry(
+            panels,
+            stations,
+            (),
+            (),
+            project.settings.foam.spar_position,
+            (),
+            WingConstruction.foam_wrap,
+        )
     members = build_members(project, panels, stations, s.spar_position)
     braces = build_braces(project, panels, s.dihedral_brace_length)
     warnings = []

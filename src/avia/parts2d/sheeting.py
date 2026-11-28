@@ -20,7 +20,7 @@ from shapely import affinity
 from shapely.geometry import Polygon
 
 from ..config import Project
-from ..config.models import SheetMaterial, StripMaterial
+from ..config.models import SheetMaterial, StripMaterial, WingConstruction
 from ..geometry import RibStation, WingGeometry
 from .label import fit_label
 from .part import Part2D
@@ -96,6 +96,10 @@ def dbox_station_curves(
 
 
 def build_sheeting_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
+    if wing.construction is WingConstruction.foam_wrap:
+        from .wrap_skin import build_wrap_skin_parts
+
+        return build_wrap_skin_parts(project, wing)
     sheet = project.materials[project.spec.wing.materials.sheeting]
     assert isinstance(sheet, SheetMaterial)
     th = project.settings.parts.engrave_text_height
