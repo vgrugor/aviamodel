@@ -19,7 +19,8 @@ Fraction = Annotated[float, Field(ge=0, le=1)]
 class Strict(BaseModel):
     """База для всіх схем: невідомі поля є помилкою (ловить описки в YAML)."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    # описи полів — з докстрінгів під полями (для JSON Schema: підказки в редакторі й форма)
+    model_config = ConfigDict(extra="forbid", frozen=True, use_attribute_docstrings=True)
 
 
 # --------------------------------------------------------------------------- settings

@@ -1,0 +1,25 @@
+components:
+  - id: servo-9g
+    name: "Мікросерво 9 г"
+    kind: servo
+    mass: 9.0
+    size: {x: 23, y: 12, z: 22}
+  - id: rx-4ch
+    name: "Приймач 4 канали"
+    kind: receiver
+    mass: 5.0
+    size: {x: 30, y: 20, z: 8}
+  - id: nimh-4xaaa
+    name: "NiMH 4×AAA 4.8 В"
+    kind: battery
+    mass: 48.0
+    size: {x: 45, y: 40, z: 10}
+  - id: horn-std
+    name: "Кабанчик пластиковий"
+    kind: horn
+    mass: 1.0
+    holes: [10, 13, 16]   # висоти отворів над поверхнею руля, мм
+  - id: tray-std
+    name: "Рамка серво пластикова"
+    kind: servo_tray
+    mass: 3.0

@@ -1,0 +1,725 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Проєкт Avia (project.yaml)",
+  "$defs": {
+    "AssemblyOrder": {
+      "additionalProperties": false,
+      "description": "Перевизначення порядку збирання (необов'язкове).",
+      "properties": {
+        "steps": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/AssemblyStep"
+          },
+          "type": "array"
+        },
+        "titles": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "AssemblyStep": {
+      "additionalProperties": false,
+      "properties": {
+        "pattern": {
+          "description": "Шаблон id деталі/тіла (fnmatch), напр. \"W-R0*\" або \"F-SIDE*\".",
+          "minLength": 1,
+          "type": "string"
+        },
+        "step": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pattern",
+        "step"
+      ],
+      "type": "object"
+    },
+    "ComponentRefs": {
+      "additionalProperties": false,
+      "properties": {
+        "servos": {
+          "default": [],
+          "description": "Обов'язкові (≥ 1) для layout.control: rc.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "receiver": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "battery": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "horn": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Покупний кабанчик (замість tail.materials.horn)."
+        },
+        "servo_tray": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Покупна рамка серво (замість tail.materials.servo_mount)."
+        }
+      },
+      "type": "object"
+    },
+    "ControlMode": {
+      "enum": [
+        "rc",
+        "none"
+      ],
+      "type": "string"
+    },
+    "Fuselage": {
+      "additionalProperties": false,
+      "description": "Коробчастий фюзеляж: бічний профіль і ширина в плані по X (лінійно між точками).\n\nПерша точка — ніс, остання — кінець фюзеляжу; обидва списки мають ті самі крайні X.",
+      "properties": {
+        "side": {
+          "items": {
+            "$ref": "#/$defs/SidePoint"
+          },
+          "minItems": 2,
+          "type": "array"
+        },
+        "plan": {
+          "items": {
+            "$ref": "#/$defs/PlanPoint"
+          },
+          "minItems": 2,
+          "type": "array"
+        },
+        "materials": {
+          "$ref": "#/$defs/FuselageMaterials"
+        }
+      },
+      "required": [
+        "side",
+        "plan",
+        "materials"
+      ],
+      "type": "object"
+    },
+    "FuselageMaterials": {
+      "additionalProperties": false,
+      "properties": {
+        "side": {
+          "type": "string"
+        },
+        "former": {
+          "type": "string"
+        },
+        "doubler": {
+          "type": "string"
+        },
+        "bottom": {
+          "type": "string"
+        },
+        "deck": {
+          "description": "Верхня палуба позаду крила й люк спереду.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "side",
+        "former",
+        "doubler",
+        "bottom",
+        "deck"
+      ],
+      "type": "object"
+    },
+    "Laser": {
+      "additionalProperties": false,
+      "properties": {
+        "bed": {
+          "$ref": "#/$defs/LaserBed"
+        }
+      },
+      "required": [
+        "bed"
+      ],
+      "type": "object"
+    },
+    "LaserBed": {
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "y": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "type": "object"
+    },
+    "Layout": {
+      "additionalProperties": false,
+      "properties": {
+        "motor": {
+          "$ref": "#/$defs/MotorPosition"
+        },
+        "wing_position": {
+          "$ref": "#/$defs/WingPosition"
+        },
+        "tail": {
+          "$ref": "#/$defs/TailType"
+        },
+        "control": {
+          "$ref": "#/$defs/ControlMode",
+          "default": "rc"
+        }
+      },
+      "required": [
+        "motor",
+        "wing_position",
+        "tail"
+      ],
+      "type": "object"
+    },
+    "ModelType": {
+      "enum": [
+        "glider",
+        "electric"
+      ],
+      "type": "string"
+    },
+    "MotorPosition": {
+      "enum": [
+        "none",
+        "tractor",
+        "pusher"
+      ],
+      "type": "string"
+    },
+    "PlanPoint": {
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "width": {
+          "description": "Зовнішня ширина фюзеляжу, мм.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "width"
+      ],
+      "type": "object"
+    },
+    "ProjectFiles": {
+      "additionalProperties": false,
+      "description": "Шляхи відносно project.yaml.",
+      "properties": {
+        "materials": {
+          "default": "materials.yaml",
+          "type": "string"
+        },
+        "components": {
+          "default": "components.yaml",
+          "type": "string"
+        },
+        "airfoils": {
+          "default": "airfoils",
+          "description": "Тека з власними .dat; перекриває вбудовані профілі з тією самою назвою.",
+          "type": "string"
+        },
+        "settings": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "settings.yaml",
+          "description": "Перевизначення вбудованих налаштувань; якщо файлу немає, беруться вбудовані."
+        },
+        "calibration": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "calibration.yaml",
+          "description": "Фактичні виміри після вирізки, збирання й польотів; якщо файлу немає — без калібрування."
+        }
+      },
+      "type": "object"
+    },
+    "SidePoint": {
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "description": "X від передньої кромки кореня крила, мм (ніс — від'ємний).",
+          "type": "number"
+        },
+        "top": {
+          "type": "number"
+        },
+        "bottom": {
+          "description": "Z верху й низу борту відносно осі фюзеляжу, мм.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "top",
+        "bottom"
+      ],
+      "type": "object"
+    },
+    "Surface": {
+      "additionalProperties": false,
+      "description": "Плоска несуча поверхня оперення (половина задається симетрично).",
+      "properties": {
+        "x_le": {
+          "description": "X передньої кромки кореня, мм.",
+          "type": "number"
+        },
+        "root_chord": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "tip_chord": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "span": {
+          "description": "Для стабілізатора — повний розмах; для кіля — висота.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "sweep_deg": {
+          "default": 0.0,
+          "description": "Стрілоподібність передньої кромки.",
+          "maximum": 60,
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "x_le",
+        "root_chord",
+        "tip_chord",
+        "span"
+      ],
+      "type": "object"
+    },
+    "Tail": {
+      "additionalProperties": false,
+      "properties": {
+        "stabilizer": {
+          "$ref": "#/$defs/Surface"
+        },
+        "fin": {
+          "$ref": "#/$defs/Surface"
+        },
+        "materials": {
+          "$ref": "#/$defs/TailMaterials"
+        }
+      },
+      "required": [
+        "stabilizer",
+        "fin",
+        "materials"
+      ],
+      "type": "object"
+    },
+    "TailMaterials": {
+      "additionalProperties": false,
+      "properties": {
+        "stabilizer": {
+          "type": "string"
+        },
+        "fin": {
+          "type": "string"
+        },
+        "horn": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Матеріал вирізного кабанчика; або components.horn — покупний."
+        },
+        "servo_mount": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Матеріал вирізної рамки серво; або components.servo_tray — покупна."
+        },
+        "pushrod": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Тяги; обов'язкові для layout.control: rc."
+        }
+      },
+      "required": [
+        "stabilizer",
+        "fin"
+      ],
+      "type": "object"
+    },
+    "TailType": {
+      "enum": [
+        "conventional",
+        "t_tail",
+        "v_tail",
+        "twin_boom"
+      ],
+      "type": "string"
+    },
+    "Wing": {
+      "additionalProperties": false,
+      "properties": {
+        "construction": {
+          "$ref": "#/$defs/WingConstruction",
+          "default": "built_up"
+        },
+        "root_chord": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "root_airfoil": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "panels": {
+          "items": {
+            "$ref": "#/$defs/WingPanel"
+          },
+          "maxItems": 3,
+          "minItems": 1,
+          "type": "array"
+        },
+        "materials": {
+          "$ref": "#/$defs/WingMaterials"
+        }
+      },
+      "required": [
+        "root_chord",
+        "root_airfoil",
+        "panels",
+        "materials"
+      ],
+      "type": "object"
+    },
+    "WingConstruction": {
+      "enum": [
+        "built_up",
+        "foam_wrap"
+      ],
+      "type": "string"
+    },
+    "WingMaterials": {
+      "additionalProperties": false,
+      "description": "Обов'язковий набір залежить від wing.construction (див. WING_ROLES).",
+      "properties": {
+        "rib": {
+          "type": "string"
+        },
+        "heavy_rib": {
+          "type": "string"
+        },
+        "spar_cap": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "shear_web": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "leading_edge": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "trailing_edge": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sheeting": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "dihedral_brace": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "skin": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "foam_wrap: обгортальна обшивка."
+        },
+        "spar_web": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "foam_wrap: стінка лонжерона."
+        }
+      },
+      "required": [
+        "rib",
+        "heavy_rib"
+      ],
+      "type": "object"
+    },
+    "WingPanel": {
+      "additionalProperties": false,
+      "properties": {
+        "length": {
+          "description": "Довжина панелі по розмаху (проєкція на Y), мм.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "tip_chord": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "sweep_deg": {
+          "default": 0.0,
+          "description": "Стрілоподібність за лінією 25% хорди.",
+          "maximum": 45,
+          "minimum": -45,
+          "type": "number"
+        },
+        "dihedral_deg": {
+          "default": 0.0,
+          "maximum": 30,
+          "minimum": -15,
+          "type": "number"
+        },
+        "twist_deg": {
+          "default": 0.0,
+          "description": "Закрутка на кінці панелі відносно кореня крила; вісь — задня кромка.",
+          "maximum": 10,
+          "minimum": -10,
+          "type": "number"
+        },
+        "tip_airfoil": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Профіль на кінці панелі; якщо не задано, такий самий, як на її початку."
+        }
+      },
+      "required": [
+        "length",
+        "tip_chord"
+      ],
+      "type": "object"
+    },
+    "WingPosition": {
+      "enum": [
+        "high",
+        "mid",
+        "low",
+        "parasol"
+      ],
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Вміст project.yaml.",
+  "properties": {
+    "name": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "type": {
+      "$ref": "#/$defs/ModelType"
+    },
+    "preset": {
+      "const": "thermal",
+      "default": "thermal",
+      "type": "string"
+    },
+    "span": {
+      "description": "Повний розмах, мм.",
+      "exclusiveMinimum": 0,
+      "type": "number"
+    },
+    "layout": {
+      "$ref": "#/$defs/Layout"
+    },
+    "laser": {
+      "$ref": "#/$defs/Laser"
+    },
+    "files": {
+      "$ref": "#/$defs/ProjectFiles",
+      "default": {
+        "materials": "materials.yaml",
+        "components": "components.yaml",
+        "airfoils": "airfoils",
+        "settings": "settings.yaml",
+        "calibration": "calibration.yaml"
+      }
+    },
+    "wing": {
+      "$ref": "#/$defs/Wing"
+    },
+    "fuselage": {
+      "$ref": "#/$defs/Fuselage"
+    },
+    "tail": {
+      "$ref": "#/$defs/Tail"
+    },
+    "components": {
+      "$ref": "#/$defs/ComponentRefs",
+      "default": {
+        "servos": [],
+        "receiver": null,
+        "battery": null,
+        "horn": null,
+        "servo_tray": null
+      }
+    },
+    "assembly": {
+      "$ref": "#/$defs/AssemblyOrder",
+      "default": {
+        "steps": [],
+        "titles": {}
+      }
+    }
+  },
+  "required": [
+    "name",
+    "type",
+    "span",
+    "layout",
+    "laser",
+    "wing",
+    "fuselage",
+    "tail"
+  ],
+  "type": "object"
+}

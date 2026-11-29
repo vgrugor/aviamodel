@@ -299,3 +299,49 @@ def load_project(path: str | Path) -> Project:
         if issues:
             raise ConfigError(issues)
     return Project(spec, settings, materials, components, base, calibration)
+
+
+def validate_data(data: dict[str, Any]) -> list[Issue]:
+    """Перевірити вміст файлів проєкту з пам'яті (форма інтерфейсу), без запису на диск.
+
+    ``data`` — {"project", "materials", "components", "settings", "calibration"} як після
+    читання YAML; ``Issue.file`` — ключ файлу, ``Issue.path`` — шлях поля в ньому.
+    Перевіряє все, що й ``load_project``: схеми, перехресні правила, посилання на матеріали
+    й компоненти. Збирає помилки всіх файлів, а не лише першого."""
+    issues: list[Issue] = []
+
+    def check[M: BaseModel](model: type[M], value: Any, file: str) -> M | None:
+        try:
+            return _validate(model, value, file)
+        except ConfigError as e:
+            issues.extend(e.issues)
+            return None
+
+    spec = check(ProjectSpec, data.get("project") or {}, "project")
+    user = data.get("settings") or {}
+    if not isinstance(user, dict):
+        issues.append(Issue("settings", "", "очікується об'єкт верхнього рівня"))
+        user = {}
+    check(Settings, _deep_merge(default_settings_data(), user), "settings")
+    materials: dict[str, Material] | None = None
+    components: dict[str, Component] | None = None
+    parsed_m = check(MaterialsFile, data.get("materials") or {}, "materials")
+    if parsed_m is not None:
+        try:
+            materials = _index_unique(parsed_m.materials, "materials", "materials")
+        except ConfigError as e:
+            issues.extend(e.issues)
+    parsed_c = check(ComponentsFile, data.get("components") or {"components": []}, "components")
+    if parsed_c is not None:
+        try:
+            components = _index_unique(parsed_c.components, "components", "components")
+        except ConfigError as e:
+            issues.extend(e.issues)
+    if spec is not None and materials is not None and components is not None:
+        try:
+            _check_references(spec, materials, components, "project")
+        except ConfigError as e:
+            issues.extend(e.issues)
+    if data.get("calibration"):
+        check(CalibrationFile, data["calibration"], "calibration")
+    return issues

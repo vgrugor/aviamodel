@@ -1,0 +1,716 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Avia</title>
+<style>
+:root { --bg:#f6f4ef; --card:#fff; --ink:#1d1d1b; --muted:#6b6860; --line:#e2ddd2;
+  --ok:#2e7d4f; --bad:#c0392b; --accent:#2f6db5; --soft:#eef3fa; --chg:#fff4d6; --input:#fff; }
+@media (prefers-color-scheme: dark) { :root { --bg:#1b1c1e; --card:#242629; --ink:#e9e7e2;
+  --muted:#a29f97; --line:#383a3e; --ok:#5cc58a; --bad:#ec6b5e; --accent:#6fa4e8; --soft:#26303d;
+  --chg:#3a3320; --input:#1d1f22; } }
+* { box-sizing:border-box }
+body { margin:0; background:var(--bg); color:var(--ink);
+  font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif }
+header { display:flex; align-items:baseline; gap:14px; padding:12px 20px;
+  border-bottom:1px solid var(--line); background:var(--card); position:sticky; top:0; z-index:5 }
+header h1 { font-size:19px; margin:0 } header .dir { color:var(--muted); font-size:12px }
+header .right { margin-left:auto; display:flex; gap:12px; align-items:baseline }
+.pill { font-weight:600 } .ok { color:var(--ok) } .bad { color:var(--bad) } .muted { color:var(--muted) }
+.dirty { color:var(--muted); font-size:12px }
+.layout { display:grid; grid-template-columns:200px minmax(0,1fr) 300px; gap:16px;
+  padding:16px 20px; align-items:start }
+nav { position:sticky; top:64px }
+nav a { display:flex; justify-content:space-between; padding:6px 10px; border-radius:8px;
+  color:var(--ink); text-decoration:none } nav a:hover { background:var(--soft) }
+nav a.active { background:var(--soft); color:var(--accent); font-weight:600 }
+nav .cnt { color:var(--bad); font-weight:600 }
+.card { background:var(--card); border:1px solid var(--line); border-radius:10px;
+  padding:14px 18px; margin:0 0 12px }
+h2 { font-size:17px; margin:0 0 10px } h3 { font-size:14px; margin:14px 0 6px }
+fieldset { border:1px solid var(--line); border-radius:8px; margin:8px 0; padding:6px 12px 10px }
+legend { padding:0 6px; font-weight:600 }
+.row { display:grid; grid-template-columns:minmax(140px,190px) minmax(0,1fr); gap:2px 12px;
+  padding:4px 0; align-items:start }
+.row > label { padding-top:5px; word-break:break-word } .row.changed { background:var(--chg); border-radius:6px; padding-left:6px }
+.hint { color:var(--muted); font-size:12px; grid-column:2 }
+.err { color:var(--bad); font-size:12px; grid-column:2 } .err:empty { display:none }
+input, select { font:inherit; color:var(--ink); background:var(--input); border:1px solid var(--line);
+  border-radius:6px; padding:4px 7px; min-width:0 }
+input[type=number] { width:110px } input[type=text] { width:100% ; max-width:340px }
+input.invalid, select.invalid { border-color:var(--bad) }
+.ctl { display:flex; gap:6px; align-items:center; flex-wrap:wrap }
+button { font:inherit; color:var(--accent); background:transparent; border:1px solid var(--line);
+  border-radius:6px; padding:3px 9px; cursor:pointer } button:hover { background:var(--soft) }
+button.del { color:var(--bad); border-color:transparent; padding:2px 6px }
+button[disabled] { color:var(--muted); cursor:not-allowed }
+table.grid { border-collapse:collapse; width:100% } table.grid th, table.grid td { padding:3px 4px;
+  border-bottom:1px solid var(--line); text-align:left; vertical-align:top }
+table.grid th { color:var(--muted); font-weight:500; font-size:12px } table.grid input[type=number] { width:80px }
+.item { border:1px solid var(--line); border-radius:8px; padding:6px 12px; margin:8px 0 }
+.item-head { display:flex; justify-content:space-between; align-items:center; font-weight:600 }
+details > summary { cursor:pointer; padding:4px 0; font-weight:600 }
+.issues li { margin:3px 0 } ul { margin:6px 0; padding-left:18px } a { color:var(--accent) }
+iframe.view { width:100%; height:calc(100vh - 110px); border:1px solid var(--line); border-radius:10px; background:#fff }
+.sheets { display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:12px }
+.sheet { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:8px 10px }
+.sheet img { width:100%; height:260px; object-fit:contain; background:#fff; border-radius:6px }
+nav .group { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.04em; margin:14px 10px 4px }
+button.primary { background:var(--accent); color:#fff; border-color:var(--accent); font-weight:600; padding:6px 14px }
+button.primary[disabled] { background:var(--line); border-color:var(--line); color:var(--muted) }
+pre.log { max-height:220px; overflow:auto; font-size:11px; background:var(--bg); border:1px solid var(--line);
+  border-radius:6px; padding:6px 8px; white-space:pre-wrap; margin:6px 0 }
+.crit { list-style:none; padding:0 } .crit li { display:flex; gap:6px; margin:2px 0 } .crit .v { margin-left:auto; color:var(--muted); font-variant-numeric:tabular-nums }
+dialog { border:1px solid var(--line); border-radius:12px; background:var(--card); color:var(--ink);
+  padding:18px 22px; width:min(560px,92vw) } dialog::backdrop { background:rgba(0,0,0,.35) }
+dialog label.opt { display:flex; gap:8px; align-items:flex-start; padding:6px 8px; border:1px solid var(--line);
+  border-radius:8px; margin:6px 0; cursor:pointer } dialog .wide { width:100%; max-width:none }
+@media (max-width: 1000px) { .layout { grid-template-columns:1fr } nav { position:static } }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="name">Avia</h1><span class="dir" id="dir"></span>
+  <span class="right"><button id="new" title="створити проєкт із шаблону">Новий проєкт</button>
+    <span class="dirty" id="dirty"></span>
+    <button id="save" disabled title="Зберегти у YAML (Cmd/Ctrl+S)">Зберегти</button>
+    <span class="pill" id="status"></span></span>
+</header>
+<dialog id="newdlg">
+  <h2>Новий проєкт</h2>
+  <div id="tpls"></div>
+  <div class="row"><label for="nname">Назва моделі</label><input id="nname" type="text" class="wide" placeholder="Мій планер"></div>
+  <div class="row"><label for="ndir">Тека</label><input id="ndir" type="text" class="wide"></div>
+  <div class="hint">Тека не має існувати — наявне не перезаписується. Шлях з <code>~</code> — від домашньої теки.</div>
+  <p class="bad" id="nerr"></p>
+  <div class="ctl"><button class="primary" id="ncreate">Створити</button><button id="ncancel">Скасувати</button></div>
+</dialog>
+<div class="layout">
+  <nav id="nav"></nav>
+  <main id="section"></main>
+  <aside>
+    <div class="card"><h2>Перевірка</h2><div id="check" class="muted">…</div></div>
+    <div class="card"><h2>Генерація</h2><div id="gen"></div></div>
+  </aside>
+</div>
+<script>
+"use strict";
+// Розділи: файл і шлях усередині ([] — увесь файл); поля верхнього рівня обʼєкта — без рамки.
+const SECTIONS = [
+  { id: "model", title: "Модель і схема", parts: [["project", [], ["name", "type", "preset", "span", "layout", "laser"]]] },
+  { id: "wing", title: "Крило", parts: [["project", ["wing"]]] },
+  { id: "fuselage", title: "Фюзеляж", parts: [["project", ["fuselage"]]] },
+  { id: "tail", title: "Оперення", parts: [["project", ["tail"]]] },
+  { id: "components", title: "Компоненти", parts: [["project", ["components"]], ["components", []]] },
+  { id: "materials", title: "Матеріали", parts: [["materials", []]] },
+  { id: "advanced", title: "Додатково", parts: [["settings", []]], collapsed: true },
+];
+const VIEWS = [
+  { id: "report", title: "Звіт" },
+  { id: "viewer", title: "3D-модель" },
+  { id: "sheets", title: "Листи DXF" },
+];
+const isView = (id) => VIEWS.some((v) => v.id === id);
+const S = { schema: null, data: null, files: null, original: null, issues: [], job: null, summary: null, stamp: Date.now() };
+let current = "model";
+
+// ---------------------------------------------------------------- утиліти
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+function h(tag, props = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "class") el.className = v;
+    else if (k === "html") el.innerHTML = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids.flat()) if (c !== null && c !== undefined && c !== false) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return el;
+}
+const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const pstr = (path) => path.reduce((s, p) => (typeof p === "number" ? `${s}[${p}]` : s ? `${s}.${p}` : String(p)), "");
+const getAt = (o, path) => path.reduce((x, k) => (x == null ? undefined : x[k]), o);
+function setAt(root, path, value) {
+  let o = root;
+  path.slice(0, -1).forEach((k, i) => {
+    if (o[k] == null || typeof o[k] !== "object") o[k] = typeof path[i + 1] === "number" ? [] : {};
+    o = o[k];
+  });
+  o[path[path.length - 1]] = value;
+}
+function unsetAt(root, path) {
+  const parent = getAt(root, path.slice(0, -1));
+  if (parent == null) return;
+  if (Array.isArray(parent)) parent.splice(path[path.length - 1], 1);
+  else delete parent[path[path.length - 1]];
+  // порожні обʼєкти налаштувань прибираємо — у settings.yaml лише змінене
+  if (path.length > 1 && parent && !Array.isArray(parent) && !Object.keys(parent).length) unsetAt(root, path.slice(0, -1));
+}
+
+// ---------------------------------------------------------------- схема
+const defsOf = (file) => S.schema[file].$defs || {};
+function res(file, sch) {
+  let s = sch, n = 0;
+  while (s && s.$ref && n++ < 30) s = defsOf(file)[s.$ref.split("/").pop()];
+  return s || {};
+}
+function optional(file, sch) {
+  if (sch && sch.anyOf) {
+    const non = sch.anyOf.filter((x) => x.type !== "null");
+    if (non.length === 1 && non.length < sch.anyOf.length) return [non[0], true];
+  }
+  return [sch, false];
+}
+function kindOf(file, sch) {
+  const s = res(file, sch);
+  if (s.oneOf) return "union";
+  if (s.const !== undefined) return "const";
+  if (s.enum) return "enum";
+  if (s.type === "object" && s.properties) return "object";
+  if (s.type === "object" && s.additionalProperties) return "dict";
+  if (s.type === "array") return "array";
+  if (s.type === "boolean") return "bool";
+  if (s.type === "number" || s.type === "integer") return "number";
+  return "string";
+}
+const SCALAR = new Set(["const", "enum", "bool", "number", "string"]);
+function describe(file, sch) {
+  const [inner] = optional(file, sch);
+  return sch.description || inner.description || res(file, inner).description || "";
+}
+// Посилання на матеріали й компоненти — випадні списки з наявних.
+function refKind(file, path) {
+  if (file !== "project") return null;
+  if (path.includes("materials")) return "material";
+  if (path[0] === "components") return "component";
+  return null;
+}
+function refIds(kind) {
+  if (kind === "material") return (S.data.materials?.materials || []).map((m) => m.id).filter(Boolean);
+  return (S.data.components?.components || []).map((c) => c.id).filter(Boolean);
+}
+
+// ---------------------------------------------------------------- значення й зміни
+function valueOf(ctx, path) {
+  const v = getAt(S.data[ctx.file], path);
+  if (ctx.settings && v === undefined) return ctx.defaultAt(path);
+  return v;
+}
+function changed(ctx, path, value, opts = {}) {
+  const store = S.data[ctx.file] || (S.data[ctx.file] = {});
+  if (ctx.settings && same(value, ctx.defaultAt(path))) unsetAt(store, path);
+  else if (value === undefined) unsetAt(store, path);
+  else setAt(store, path, value);
+  touch(opts.rerender);
+}
+let timer = null;
+const isDirty = () => !same(S.data, S.original);
+function updateSave() {
+  const dirty = isDirty();
+  const btn = document.getElementById("save");
+  btn.disabled = !dirty || S.issues.length > 0 || S.saving;
+  btn.title = !dirty ? "змін немає" : S.issues.length ? "спершу виправте помилки" : "Зберегти у YAML (Cmd/Ctrl+S)";
+  if (dirty) document.getElementById("dirty").textContent = "є незбережені зміни";
+}
+async function save() {
+  if (!isDirty() || S.issues.length || S.saving) return;
+  S.saving = true; updateSave();
+  try {
+    const r = await fetch("/api/save", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ data: S.data }) });
+    const body = await r.json();
+    if (r.ok) {
+      S.original = clone(S.data);
+      document.getElementById("dirty").textContent = body.written.length
+        ? "збережено: " + body.written.join(", ") : "збережено (файли без змін)";
+    } else {
+      S.issues = body.issues || [];
+      showIssues();
+    }
+  } finally { S.saving = false; updateSave(); }
+}
+function touch(rerender) {
+  const dirty = isDirty();
+  document.getElementById("dirty").textContent = dirty ? "є незбережені зміни" : "";
+  if (rerender) render();
+  else document.querySelectorAll(".row[data-setting]").forEach(markChanged);
+  updateSave();
+  clearTimeout(timer);
+  timer = setTimeout(validate, 300);
+}
+function markChanged(row) {
+  const path = JSON.parse(row.dataset.setting);
+  row.classList.toggle("changed", getAt(S.data.settings, path) !== undefined);
+}
+
+// ---------------------------------------------------------------- поля
+function row(ctx, path, label, control, sch) {
+  const r = h("div", { class: "row", "data-path": `${ctx.file}:${pstr(path)}` },
+    h("label", {}, label), control);
+  const hint = describe(ctx.file, sch);
+  if (hint) r.append(h("div", { class: "hint" }, hint));
+  r.append(h("div", { class: "err", id: `err:${ctx.file}:${pstr(path)}` }));
+  if (ctx.settings) {
+    r.dataset.setting = JSON.stringify(path);
+    markChanged(r);
+  }
+  return r;
+}
+function scalarControl(ctx, sch, path, compact = false) {
+  const [inner, nullable] = optional(ctx.file, sch);
+  const s = res(ctx.file, inner);
+  const kind = kindOf(ctx.file, inner);
+  // поле відсутнє у файлі — показуємо стандартне значення схеми (не записуючи його)
+  const def = sch.default !== undefined ? sch.default : inner.default;
+  const raw = valueOf(ctx, path);
+  const value = raw === undefined && def !== null ? def : raw;
+  const ref = refKind(ctx.file, path);
+  let el;
+  if (kind === "const") {
+    el = h("span", { class: "muted" }, s.const);
+  } else if (kind === "enum" || ref) {
+    const opts = ref ? refIds(ref) : s.enum;
+    el = h("select", { onchange: (e) => changed(ctx, path, e.target.value === "" ? undefined : e.target.value) });
+    if (nullable || value === undefined || value === null) el.append(h("option", { value: "" }, "—"));
+    if (value != null && !opts.includes(value)) el.append(h("option", { value }, `${value} (немає)`));
+    for (const o of opts) el.append(h("option", { value: o }, o));
+    el.value = value == null ? "" : value;
+  } else if (kind === "bool") {
+    el = h("input", { type: "checkbox", onchange: (e) => changed(ctx, path, e.target.checked) });
+    el.checked = !!value;
+  } else if (kind === "number") {
+    el = h("input", { type: "number", step: "any", value: value ?? "",
+      oninput: (e) => {
+        const t = e.target.value.trim();
+        changed(ctx, path, t === "" ? (nullable ? undefined : "") : Number(t));
+      } });
+  } else {
+    // профілі — з підказками бібліотеки (можна й NACA 4-digit, напр. naca2414)
+    const airfoil = /airfoil$/.test(String(path[path.length - 1]));
+    el = h("input", { type: "text", value: value ?? "", list: airfoil ? "airfoils" : null,
+      oninput: (e) => changed(ctx, path, e.target.value === "" && nullable ? undefined : e.target.value) });
+  }
+  el.dataset.path = `${ctx.file}:${pstr(path)}`;
+  if (!compact && ctx.settings) {
+    const reset = h("button", { class: "del", title: "повернути стандартне значення",
+      onclick: () => { unsetAt(S.data.settings, path); touch(true); } }, "↺");
+    return h("span", { class: "ctl" }, el, reset);
+  }
+  return el;
+}
+function field(ctx, sch, path, label) {
+  const [inner, nullable] = optional(ctx.file, sch);
+  const kind = kindOf(ctx.file, inner);
+  if (SCALAR.has(kind)) return row(ctx, path, label, scalarControl(ctx, sch, path), sch);
+  const value = valueOf(ctx, path);
+  if (kind === "object") {
+    if (nullable && value == null) {
+      return row(ctx, path, label, h("button", { onclick: () => changed(ctx, path, {}, { rerender: true }) }, "+ додати"), sch);
+    }
+    const fs = h("fieldset", {}, h("legend", {}, label));
+    const hint = describe(ctx.file, sch);
+    if (hint) fs.append(h("div", { class: "hint" }, hint));
+    if (nullable) fs.append(h("button", { class: "del", onclick: () => changed(ctx, path, undefined, { rerender: true }) }, "прибрати"));
+    fs.append(h("div", { class: "err", id: `err:${ctx.file}:${pstr(path)}` }));
+    objectFields(ctx, inner, path, fs);
+    return fs;
+  }
+  if (kind === "dict") return row(ctx, path, label, dictEditor(ctx, inner, path), sch);
+  if (kind === "array") return arrayField(ctx, inner, path, label, sch);
+  return row(ctx, path, label, h("span", { class: "muted" }, JSON.stringify(value)), sch);
+}
+function objectFields(ctx, sch, path, into, only) {
+  const s = res(ctx.file, sch);
+  for (const [key, prop] of Object.entries(s.properties || {})) {
+    if (only && !only.includes(key)) continue;
+    if (ctx.file === "project" && path.length === 0 && ["files", "assembly"].includes(key)) continue;
+    into.append(field(ctx, prop, [...path, key], key));
+  }
+}
+function dictEditor(ctx, sch, path) {
+  const value = valueOf(ctx, path) || {};
+  const t = h("table", { class: "grid" }, h("tr", {}, h("th", {}, "ключ"), h("th", {}, "значення"), h("th")));
+  const write = (obj) => changed(ctx, path, obj, { rerender: true });
+  for (const [k, v] of Object.entries(value)) {
+    t.append(h("tr", {},
+      h("td", {}, h("input", { type: "text", value: k, onchange: (e) => {
+        const o = {}; for (const [kk, vv] of Object.entries(value)) o[kk === k ? e.target.value : kk] = vv; write(o);
+      } })),
+      h("td", {}, h("input", { type: "number", step: "any", value: v, oninput: (e) => {
+        const o = { ...value, [k]: Number(e.target.value) }; changed(ctx, path, o);
+      } })),
+      h("td", {}, h("button", { class: "del", onclick: () => { const o = { ...value }; delete o[k]; write(o); } }, "✕"))));
+  }
+  return h("div", {}, t, h("button", { onclick: () => write({ ...value, "": 0 }) }, "+ рядок"));
+}
+function itemProps(ctx, itemSch) {
+  return Object.entries(res(ctx.file, itemSch).properties || {});
+}
+function isFlat(ctx, itemSch) {
+  const s = res(ctx.file, itemSch);
+  return !s.oneOf && s.properties && Object.values(s.properties).every((p) => SCALAR.has(kindOf(ctx.file, optional(ctx.file, p)[0])));
+}
+function newItem(ctx, itemSch, arr) {
+  if (arr.length) return clone(arr[arr.length - 1]);
+  const s = res(ctx.file, itemSch);
+  if (s.oneOf) return { id: "", stock: Object.keys(s.discriminator.mapping)[0] };
+  const kind = kindOf(ctx.file, itemSch);
+  if (kind === "number") return 0;
+  if (kind === "string") return "";
+  const o = {};
+  for (const [k, p] of Object.entries(s.properties || {})) if ((s.required || []).includes(k)) o[k] = SCALAR.has(kindOf(ctx.file, p)) && kindOf(ctx.file, p) === "number" ? 0 : "";
+  return o;
+}
+function arrayField(ctx, sch, path, label, outer) {
+  const s = res(ctx.file, sch);
+  const items = s.items || {};
+  const arr = valueOf(ctx, path) || [];
+  const write = (a) => changed(ctx, path, a, { rerender: true });
+  const add = h("button", { onclick: () => write([...arr, newItem(ctx, items, arr)]) }, "+ додати");
+  const box = h("fieldset", {}, h("legend", {}, label));
+  const hint = describe(ctx.file, outer);
+  if (hint) box.append(h("div", { class: "hint" }, hint));
+  box.append(h("div", { class: "err", id: `err:${ctx.file}:${pstr(path)}` }));
+  const ik = kindOf(ctx.file, items);
+  if (SCALAR.has(ik)) {
+    arr.forEach((_, i) => box.append(h("div", { class: "ctl" },
+      scalarControl(ctx, items, [...path, i], true),
+      h("button", { class: "del", onclick: () => write(arr.filter((_, j) => j !== i)) }, "✕"),
+      h("span", { class: "err", id: `err:${ctx.file}:${pstr([...path, i])}` }))));
+  } else if (isFlat(ctx, items)) {
+    const props = itemProps(ctx, items);
+    const t = h("table", { class: "grid" }, h("tr", {}, props.map(([k, p]) => h("th", { title: describe(ctx.file, p) }, k)), h("th")));
+    arr.forEach((_, i) => {
+      t.append(h("tr", { "data-path": `${ctx.file}:${pstr([...path, i])}` },
+        props.map(([k, p]) => h("td", {}, scalarControl(ctx, p, [...path, i, k], true),
+          h("div", { class: "err", id: `err:${ctx.file}:${pstr([...path, i, k])}` }))),
+        h("td", {}, h("button", { class: "del", title: "видалити рядок", onclick: () => write(arr.filter((_, j) => j !== i)) }, "✕"),
+          h("div", { class: "err", id: `err:${ctx.file}:${pstr([...path, i])}` }))));
+    });
+    box.append(t);
+  } else {
+    arr.forEach((item, i) => {
+      const card = h("div", { class: "item", "data-path": `${ctx.file}:${pstr([...path, i])}` },
+        h("div", { class: "item-head" }, h("span", {}, item?.id || `#${i + 1}`),
+          h("button", { class: "del", onclick: () => write(arr.filter((_, j) => j !== i)) }, "видалити")),
+        h("div", { class: "err", id: `err:${ctx.file}:${pstr([...path, i])}` }));
+      const is = res(ctx.file, items);
+      if (is.oneOf) {
+        // дискримінований union (матеріали): тип вибирається, поля — його варіанта
+        const tag = is.discriminator.propertyName;
+        const map = is.discriminator.mapping;
+        const sel = h("select", { onchange: (e) => {
+          const keep = {}; for (const k of ["id", "name", "kind", "density"]) if (item[k] !== undefined) keep[k] = item[k];
+          const a = clone(arr); a[i] = { ...keep, [tag]: e.target.value }; write(a);
+        } }, Object.keys(map).map((k) => h("option", { value: k }, k)));
+        sel.value = item?.[tag];
+        card.append(h("div", { class: "row" }, h("label", {}, tag), sel));
+        const variant = defsOf(ctx.file)[(map[item?.[tag]] || "").split("/").pop()];
+        if (variant) for (const [k, p] of Object.entries(variant.properties || {})) if (k !== tag) card.append(field(ctx, p, [...path, i, k], k));
+      } else {
+        objectFields(ctx, items, [...path, i], card);
+      }
+      box.append(card);
+    });
+  }
+  box.append(add);
+  return box;
+}
+
+// ---------------------------------------------------------------- розділи
+function ctxFor(file) {
+  const ctx = { file, settings: file === "settings" };
+  if (ctx.settings) {
+    const root = S.schema.settings;
+    ctx.defaultAt = (path) => {
+      let s = root;
+      for (const k of path) {
+        const r = res("settings", s);
+        if (r.properties && r.properties[k]) s = r.properties[k];
+        else return undefined;
+      }
+      return clone(s.default);
+    };
+  }
+  return ctx;
+}
+function renderView() {
+  const main = document.getElementById("section");
+  const has = (f) => S.outputs.includes(f);
+  let body;
+  if (current === "sheets") {
+    body = h("div", {}, h("div", { class: "card" }, h("h2", {}, "Листи DXF"),
+      S.sheets.length ? h("p", { class: "hint" }, "Червоне — різ, синє — гравіювання, пунктир — межа зони листа. Один файл — один захід лазера.") : h("p", { class: "muted" }, "Ще не згенеровано."),
+      has("bom.csv") ? h("p", {}, h("a", { href: `/out/bom.csv?t=${S.stamp}`, target: "_blank" }, "Специфікація (bom.csv)")) : null),
+      h("div", { class: "sheets" }, S.sheets.map((n) => h("div", { class: "sheet" },
+        h("img", { src: `/api/sheet/${encodeURIComponent(n)}.svg?t=${S.stamp}`, alt: n, loading: "lazy" }),
+        h("div", {}, h("a", { href: `/out/sheets/${encodeURIComponent(n)}`, download: n }, n))))));
+  } else {
+    const file = current === "report" ? "report.html" : "viewer.html";
+    body = has(file)
+      ? h("div", {}, h("p", { class: "hint" }, h("a", { href: `/out/${file}`, target: "_blank" }, "відкрити в окремій вкладці")),
+          h("iframe", { class: "view", src: `/out/${file}?t=${S.stamp}`, title: file }))
+      : h("div", { class: "card" }, h("p", { class: "muted" }, "Ще не згенеровано — натисніть «Згенерувати»."));
+  }
+  main.replaceChildren(body);
+  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.dataset.id === current));
+  showIssues();
+}
+function render() {
+  if (isView(current)) return renderView();
+  const sec = SECTIONS.find((s) => s.id === current) || SECTIONS[0];
+  const scroll = window.scrollY;
+  const card = h("div", { class: "card" }, h("h2", {}, sec.title));
+  for (const [file, path, only] of sec.parts) {
+    if (sec.parts.length > 1) card.append(h("h3", {}, path.length ? path.join(".") : (S.files[file] || file)));
+    const ctx = ctxFor(file);
+    const sch = path.length ? res(file, path.reduce((s, k) => res(file, s).properties[k], S.schema[file])) : S.schema[file];
+    if (sec.collapsed) {
+      for (const [key, prop] of Object.entries(res(file, sch).properties || {})) {
+        const mark = S.data.settings && S.data.settings[key] !== undefined ? h("span", { class: "muted" }, " • змінено") : null;
+        const d = h("details", { "data-group": key }, h("summary", {}, key, mark));
+        objectFields(ctx, prop, [key], d);
+        card.append(d);
+      }
+      card.append(h("p", { class: "hint" }, "Стандартні значення видно; змінені підсвічено, ↺ повертає стандартне. У settings.yaml зберігається лише змінене."));
+    } else {
+      objectFields(ctx, sch, path, card, only);
+    }
+  }
+  const main = document.getElementById("section");
+  const open = [...main.querySelectorAll("details[open]")].map((d) => d.dataset.group);
+  main.replaceChildren(card);
+  open.forEach((g) => { const d = main.querySelector(`details[data-group="${g}"]`); if (d) d.open = true; });
+  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.dataset.id === sec.id));
+  window.scrollTo(0, scroll);
+  showIssues();
+}
+
+// ---------------------------------------------------------------- перевірка
+async function validate() {
+  const r = await fetch("/api/validate", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ data: S.data }) });
+  S.issues = (await r.json()).issues || [];
+  showIssues();
+}
+function sectionOf(issue) {
+  const p = issue.path || "";
+  if (issue.file === "materials") return "materials";
+  if (issue.file === "components") return "components";
+  if (issue.file === "settings") return "advanced";
+  for (const id of ["wing", "fuselage", "tail", "components"]) if (p === id || p.startsWith(id + ".") || p.startsWith(id + "[")) return id;
+  const m = (issue.message || "").match(/\b(wing|fuselage|tail|components)\./);
+  return m ? m[1] : "model";
+}
+function slotFor(issue) {
+  // найглибше поле, яке є на сторінці; для правил без шляху — шлях із тексту повідомлення
+  const candidates = [issue.path || ""];
+  const m = (issue.message || "").match(/\b((?:wing|fuselage|tail|components|layout)(?:\.[a-z_]+|\[\d*\])+)/);
+  if (m) candidates.push(m[1].replace(/\[\]/g, ""));
+  for (let p of candidates) {
+    while (true) {
+      const el = document.getElementById(`err:${issue.file}:${p}`);
+      if (el) return el;
+      if (!p) break;
+      p = p.replace(/(\.[^.[\]]+|\[\d+\])$/, "");
+    }
+  }
+  return null;
+}
+function showIssues() {
+  document.querySelectorAll(".err").forEach((e) => (e.textContent = ""));
+  document.querySelectorAll(".invalid").forEach((e) => e.classList.remove("invalid"));
+  const loose = [];
+  for (const i of S.issues) {
+    const slot = sectionOf(i) === current ? slotFor(i) : null;
+    if (slot) {
+      slot.textContent = (slot.textContent ? slot.textContent + "; " : "") + i.message;
+      const ctl = document.querySelector(`[data-path="${CSS.escape(i.file + ":" + i.path)}"]`);
+      if (ctl && (ctl.tagName === "INPUT" || ctl.tagName === "SELECT")) ctl.classList.add("invalid");
+    } else loose.push(i);
+  }
+  const counts = {};
+  for (const i of S.issues) counts[sectionOf(i)] = (counts[sectionOf(i)] || 0) + 1;
+  document.querySelectorAll("nav a").forEach((a) => {
+    a.querySelector(".cnt").textContent = counts[a.dataset.id] ? counts[a.dataset.id] : "";
+  });
+  const st = document.getElementById("status");
+  st.className = "pill " + (S.issues.length ? "bad" : "ok");
+  st.textContent = S.issues.length ? `✗ помилок: ${S.issues.length}` : "✓ без помилок";
+  const check = document.getElementById("check");
+  check.innerHTML = S.issues.length
+    ? '<ul class="issues">' + S.issues.map((i) => `<li><b>${esc(i.file)}${i.path ? ": " + esc(i.path) : ""}</b> — ${esc(i.message)}</li>`).join("") + "</ul>"
+    : '<span class="ok">Усі файли проєкту правильні.</span>';
+  updateSave();
+  if (S.outputs) showGen();
+}
+
+// ---------------------------------------------------------------- генерація
+const STAGES = [
+  [/^Проєкт:/, "розрахунок аеродинаміки, маси й балансування"],
+  [/ітерацій:/, "розрахунок готовий"],
+  [/деталей:/, "деталі"],
+  [/розкладка:/, "розкладка на листах"],
+  [/3D:/, "3D-модель і колізії"],
+  [/звіт:/, "звіт"],
+];
+let poll = null;
+async function generate() {
+  if (S.job && S.job.state === "running") return;
+  const r = await fetch("/api/generate", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ data: S.data }) });
+  const body = await r.json();
+  if (r.status === 422) {
+    S.issues = body.issues || [];
+    const first = S.issues[0];
+    if (first) { current = sectionOf(first); render(); }
+    showIssues();
+    S.genError = "є помилки у вхідних даних — генерацію не запущено";
+  } else if (!r.ok) {
+    S.genError = body.error || "не вдалося запустити";
+  } else {
+    S.genError = null;
+    S.original = clone(S.data);
+    document.getElementById("dirty").textContent = body.written.length ? "збережено: " + body.written.join(", ") : "";
+    S.job = { state: "running", lines: [], code: null, elapsed: 0 };
+    startPolling();
+  }
+  showGen();
+}
+function startPolling() {
+  clearInterval(poll);
+  poll = setInterval(async () => {
+    const snap = await (await fetch(`/api/job?since=${S.job.lines.length}`)).json();
+    S.job = { ...snap, lines: S.job.lines.concat(snap.lines) };
+    if (snap.state !== "running") {
+      clearInterval(poll);
+      await refreshOutputs();
+    }
+    showGen();
+  }, 500);
+}
+async function refreshOutputs() {
+  const project = await (await fetch("/api/project")).json();
+  S.outputs = project.outputs; S.sheets = project.sheets; S.stamp = Date.now();
+  S.summary = null;
+  if (S.outputs.includes("summary.json")) {
+    try { S.summary = await (await fetch(`/out/summary.json?t=${S.stamp}`)).json(); } catch { S.summary = null; }
+  }
+  if (isView(current)) renderView();
+}
+function showGen() {
+  const el = document.getElementById("gen");
+  const running = S.job && S.job.state === "running";
+  const btn = h("button", { class: "primary", onclick: generate,
+    disabled: running || S.issues.length > 0,
+    title: S.issues.length ? "спершу виправте помилки" : "зберегти й розрахувати модель" },
+    running ? "Генерується…" : "Згенерувати");
+  const parts = [h("div", { class: "ctl" }, btn,
+    S.outputs.length ? h("button", { onclick: () => fetch("/api/open-out", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }) }, "Відкрити теку out/") : null)];
+  if (S.genError) parts.push(h("p", { class: "bad" }, S.genError));
+  if (S.job && S.job.state !== "idle") {
+    let stage = "запуск";
+    for (const line of S.job.lines) for (const [re, label] of STAGES) if (re.test(line.trim())) stage = label;
+    const secs = Math.round(S.job.elapsed || 0);
+    if (running) parts.push(h("p", { class: "muted" }, `${stage}… ${secs} с`));
+    else if (S.job.code === 0) parts.push(h("p", { class: "ok" }, `✓ готово за ${secs} с`));
+    else if (S.job.code === 3) parts.push(h("p", { class: "bad" }, `готово за ${secs} с — не всі критерії виконано`));
+    else parts.push(h("p", { class: "bad" }, `помилка (код ${S.job.code})`));
+    const log = h("pre", { class: "log" }, S.job.lines.join("\n"));
+    const det = h("details", { open: running || (S.job.code !== 0 && S.job.code !== 3) ? true : null }, h("summary", {}, "Вивід"), log);
+    parts.push(det);
+    setTimeout(() => { log.scrollTop = log.scrollHeight; }, 0);
+  }
+  const sm = S.summary;
+  if (sm && !running) {
+    parts.push(h("p", { class: sm.ok ? "ok" : "bad" }, sm.ok ? "✅ Модель проходить усі критерії" : "❌ Не всі критерії виконано"));
+    parts.push(h("ul", { class: "crit" }, sm.criteria.map((c) => h("li", {},
+      h("span", {}, c.ok ? "✅" : "❌"), h("span", {}, c.title),
+      h("span", { class: "v", title: `норма ${c.range} ${c.unit}` }, c.key === "spar" ? (c.ok ? "проходить" : "не проходить") : `${+c.value.toPrecision(3)}`)))));
+    parts.push(h("p", { class: "muted" }, `маса ${sm.mass.toFixed(0)} г, баласт ${sm.ballast.toFixed(1)} г, якість ${sm.l_over_d.toFixed(1)}`));
+    if (sm.collisions.length) parts.push(h("p", { class: "bad" }, `колізій: ${sm.collisions.length}`));
+    if (sm.suggestions.length) parts.push(h("details", {}, h("summary", {}, `Поради (${sm.suggestions.length})`), h("ul", {}, sm.suggestions.map((x) => h("li", {}, x)))));
+    if (sm.warnings.length) parts.push(h("details", {}, h("summary", {}, `Попередження (${sm.warnings.length})`), h("ul", {}, sm.warnings.map((x) => h("li", {}, x)))));
+  } else if (!S.job || S.job.state === "idle") {
+    parts.push(h("p", { class: "muted" }, S.outputs.length ? "Є результати попереднього запуску." : "Ще не згенеровано."));
+  }
+  el.replaceChildren(...parts);
+}
+
+// ---------------------------------------------------------------- новий проєкт
+async function openNew() {
+  const info = await (await fetch("/api/templates")).json();
+  const dlg = document.getElementById("newdlg");
+  const tpls = document.getElementById("tpls");
+  tpls.replaceChildren(...info.templates.map((t, i) => h("label", { class: "opt" },
+    h("input", { type: "radio", name: "tpl", value: t.key, checked: i === info.templates.length - 1 ? true : null }),
+    h("span", {}, t.title))));
+  const name = document.getElementById("nname"), dir = document.getElementById("ndir");
+  let edited = false;
+  const suggest = () => { if (!edited) dir.value = `${info.parent}/${(name.value.trim() || "новий-планер").replace(/[\/\\:]+/g, "-").replace(/\s+/g, "-")}`; };
+  name.value = ""; suggest();
+  name.oninput = suggest; dir.oninput = () => { edited = true; };
+  document.getElementById("nerr").textContent = "";
+  document.getElementById("ncancel").onclick = () => dlg.close();
+  document.getElementById("ncreate").onclick = async () => {
+    if (isDirty() && !confirm("Незбережені зміни поточного проєкту буде втрачено. Продовжити?")) return;
+    const tpl = tpls.querySelector("input:checked")?.value;
+    const r = await fetch("/api/new", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ template: tpl, name: name.value, dir: dir.value }) });
+    const body = await r.json();
+    if (!r.ok) { document.getElementById("nerr").textContent = body.error || "не вдалося створити"; return; }
+    S.original = clone(S.data); // без попередження про незбережене
+    location.href = "/#model";
+    location.reload();
+  };
+  dlg.showModal();
+  name.focus();
+}
+
+async function load() {
+  const [project, schema] = await Promise.all([
+    fetch("/api/project").then((r) => r.json()), fetch("/api/schema").then((r) => r.json())]);
+  S.schema = schema;
+  S.files = project.files;
+  S.outputs = project.outputs; S.sheets = project.sheets;
+  document.body.append(h("datalist", { id: "airfoils" }, (project.airfoils || []).map((a) => h("option", { value: a }))));
+  S.data = {};
+  for (const k of ["project", "materials", "components", "settings"]) S.data[k] = project.data[k] ?? (k === "settings" ? {} : k === "components" ? { components: [] } : {});
+  S.original = clone(S.data);
+  S.issues = project.issues;
+  document.title = `${project.name} — Avia`;
+  document.getElementById("name").textContent = project.name;
+  document.getElementById("dir").textContent = project.dir;
+  const link = (s) => `<a href="#${s.id}" data-id="${s.id}"><span>${esc(s.title)}</span><span class="cnt"></span></a>`;
+  document.getElementById("nav").innerHTML = '<div class="group">Параметри</div>' + SECTIONS.map(link).join("") +
+    '<div class="group">Результати</div>' + VIEWS.map(link).join("");
+  document.querySelectorAll("nav a").forEach((a) => a.addEventListener("click", (e) => {
+    e.preventDefault(); current = a.dataset.id; history.replaceState(null, "", "#" + current); render();
+  }));
+  const hash = location.hash.slice(1);
+  const known = (id) => SECTIONS.some((s) => s.id === id) || isView(id);
+  if (known(hash)) current = hash;
+  window.addEventListener("hashchange", () => {
+    const id = location.hash.slice(1);
+    if (known(id) && id !== current) { current = id; render(); }
+  });
+  render();
+  validate();
+  S.job = await (await fetch("/api/job")).json();
+  if (S.job.state === "running") startPolling();
+  await refreshOutputs();
+  showGen();
+  document.getElementById("save").addEventListener("click", save);
+  document.getElementById("new").addEventListener("click", openNew);
+  window.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") { e.preventDefault(); save(); }
+  });
+  window.addEventListener("beforeunload", (e) => { if (isDirty()) { e.preventDefault(); e.returnValue = ""; } });
+}
+load();
+</script>
+</body>
+</html>

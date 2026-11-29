@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Компоненти Avia (components.yaml)",
+  "$defs": {
+    "Component": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "kind": {
+          "$ref": "#/$defs/ComponentKind"
+        },
+        "mass": {
+          "description": "Реальна маса, г.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "size": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Size3"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "holes": {
+          "default": [],
+          "description": "Для кабанчика: висоти отворів над поверхнею руля, мм.",
+          "items": {
+            "exclusiveMinimum": 0,
+            "type": "number"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "mass"
+      ],
+      "type": "object"
+    },
+    "ComponentKind": {
+      "enum": [
+        "servo",
+        "receiver",
+        "battery",
+        "switch",
+        "horn",
+        "servo_tray",
+        "other"
+      ],
+      "type": "string"
+    },
+    "Size3": {
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "y": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "z": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "z"
+      ],
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "components": {
+      "items": {
+        "$ref": "#/$defs/Component"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "components"
+  ],
+  "type": "object"
+}

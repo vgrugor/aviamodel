@@ -52,6 +52,7 @@ def _design(args: argparse.Namespace) -> int:
 
     out = Path(args.out) if args.out else project.base_dir / "out"
     out.mkdir(parents=True, exist_ok=True)
+    (out / "summary.json").unlink(missing_ok=True)  # підсумок лише від успішного запуску
     print(f"Проєкт: {project.spec.name}")
     calib = None
     try:
@@ -212,6 +213,8 @@ def _design(args: argparse.Namespace) -> int:
     print(f"  звіт: {report}")
     for warning in dict.fromkeys(warnings):
         print(f"Попередження: {warning}", file=sys.stderr)
+    code = 3 if collisions or not result.ok else 0
+    _write_summary(out, result, collisions, list(dict.fromkeys(warnings)), code)
     if collisions:
         print("Є колізії деталей — див. звіт і переглядач.", file=sys.stderr)
         return 3
@@ -219,6 +222,42 @@ def _design(args: argparse.Namespace) -> int:
         print("Модель не проходить усі критерії — див. поради вище.", file=sys.stderr)
         return 3
     return 0
+
+
+def _write_summary(out: Path, result, collisions, warnings: list[str], code: int) -> None:  # noqa: ANN001
+    """out/summary.json — підсумок для інтерфейсу (``avia serve``): критерії, попередження,
+    поради, основні числа."""
+    import json
+
+    st = result.state
+    data = {
+        "name": result.project.spec.name,
+        "ok": code == 0,
+        "exit": code,
+        "criteria": [
+            {
+                "key": c.key,
+                "title": c.title,
+                "value": float(c.value),
+                "range": c.describe_range(),
+                "unit": c.unit,
+                "ok": bool(c.ok),
+            }
+            for c in result.criteria
+        ],
+        "mass": float(st.balance.mass),
+        "ballast": float(st.balance.ballast),
+        "cg_x": float(st.balance.cg[0]),
+        "static_margin": float(st.static_margin),
+        "v_design": float(st.aero.v_design),
+        "l_over_d": float(st.aero.l_over_d),
+        "collisions": [{"a": c.a, "b": c.b, "depth": float(c.depth)} for c in collisions],
+        "warnings": warnings,
+        "suggestions": list(result.suggestions),
+    }
+    (out / "summary.json").write_text(
+        json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
 
 
 def _rib(args: argparse.Namespace) -> int:
@@ -352,6 +391,73 @@ def _polar(args: argparse.Namespace) -> int:
     return 0
 
 
+def _schema(args: argparse.Namespace) -> int:
+    """JSON Schema вхідних файлів: підказки, автодоповнення й перевірка в редакторі YAML."""
+    from .config.schema import FILES, add_modeline, schema_filename, write_schemas
+
+    if args.project:
+        base = Path(args.project)
+        if base.is_file():
+            base = base.parent
+        out = Path(args.out) if args.out else base / ".avia" / "schema"
+    else:
+        base = None
+        out = Path(args.out or "schemas")
+    for p in write_schemas(out):
+        print(f"схема: {p}")
+    if base is None:
+        return 0
+    try:
+        project = load_project(base / "project.yaml")
+    except ConfigError as e:
+        return _report(e.issues)
+    files = project.spec.files
+    targets = {
+        "project": base / "project.yaml",
+        "materials": base / files.materials,
+        "components": base / files.components,
+        "settings": base / files.settings if files.settings else None,
+        "calibration": base / files.calibration if files.calibration else None,
+    }
+    for key, path in targets.items():
+        if key in FILES and path is not None and path.is_file():
+            if add_modeline(path, out / schema_filename(key)):
+                print(f"  підказку схеми додано: {path}")
+    return 0
+
+
+def _new(args: argparse.Namespace) -> int:
+    """Новий проєкт із шаблону."""
+    from .templates import TEMPLATES, NewProjectError, create_project
+
+    if args.list:
+        for t in TEMPLATES.values():
+            print(f"  {t.key:10} {t.title}")
+        return 0
+    if not args.dir:
+        print("вкажіть теку нового проєкту", file=sys.stderr)
+        return 2
+    try:
+        path = create_project(Path(args.dir), args.template, args.name)
+    except NewProjectError as e:
+        print(f"Помилка: {e}", file=sys.stderr)
+        return 2
+    print(f"проєкт створено: {path}")
+    print(f"  розрахунок: uv run avia design {path}")
+    print(f"  інтерфейс:  uv run avia serve {path.parent}")
+    return 0
+
+
+def _serve(args: argparse.Namespace) -> int:
+    from .ui import serve
+
+    base = Path(args.project)
+    if not (base / "project.yaml").is_file() and not base.is_file():
+        print(f"немає project.yaml у {base}", file=sys.stderr)
+        return 2
+    return serve(base, args.port, open_browser=not args.no_browser)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="avia", description="Проєктування авіамоделей")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -382,6 +488,29 @@ def build_parser() -> argparse.ArgumentParser:
     polar.add_argument("--ncrit", type=float, help="перевизначити Ncrit із settings")
     polar.add_argument("--table", action="store_true", help="вивести всю таблицю")
     polar.set_defaults(func=_polar)
+
+    schema = sub.add_parser("schema", help="JSON Schema для підказок і перевірки YAML у редакторі")
+    schema.add_argument(
+        "--project",
+        help="тека проєкту: схеми в .avia/schema/ і підказка першим рядком кожного YAML",
+    )
+    schema.add_argument("--out", help="тека для схем (за замовчуванням schemas/)")
+    schema.set_defaults(func=_schema)
+
+    new = sub.add_parser("new", help="новий проєкт із шаблону")
+    new.add_argument("dir", nargs="?", help="тека нового проєкту (не має існувати)")
+    new.add_argument(
+        "--template", default="xps-free", help="шаблон (за замовчуванням xps-free; --list)"
+    )
+    new.add_argument("--name", help="назва моделі")
+    new.add_argument("--list", action="store_true", help="показати шаблони")
+    new.set_defaults(func=_new)
+
+    srv = sub.add_parser("serve", help="інтерфейс у браузері для параметрів проєкту")
+    srv.add_argument("project", help="тека проєкту (або шлях до project.yaml)")
+    srv.add_argument("--port", type=int, default=8770, help="порт (за замовчуванням 8770)")
+    srv.add_argument("--no-browser", action="store_true", help="не відкривати браузер")
+    srv.set_defaults(func=_serve)
     return parser
 
 

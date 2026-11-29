@@ -1,2 +1,3 @@
+# yaml-language-server: $schema=../../schemas/settings.schema.json
 structure:
   load_factor: 3      # запуск з руки (банджі — 6, для XPS-крила не проходить)

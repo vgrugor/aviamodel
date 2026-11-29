@@ -1,0 +1,285 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Матеріали Avia (materials.yaml)",
+  "$defs": {
+    "LaserParams": {
+      "additionalProperties": false,
+      "properties": {
+        "kerf": {
+          "description": "Ширина пропилу, мм.",
+          "minimum": 0,
+          "type": "number"
+        },
+        "fit_clearance": {
+          "description": "Додаток до виміряної товщини для ширини паза, мм; від'ємний дає натяг.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "kerf",
+        "fit_clearance"
+      ],
+      "type": "object"
+    },
+    "MaterialKind": {
+      "enum": [
+        "balsa",
+        "plywood",
+        "foam",
+        "pine",
+        "basswood",
+        "carbon",
+        "steel",
+        "other"
+      ],
+      "type": "string"
+    },
+    "RodMaterial": {
+      "additionalProperties": false,
+      "description": "Круглий пруток (карбон, дріт, буковий штир).",
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "kind": {
+          "$ref": "#/$defs/MaterialKind"
+        },
+        "density": {
+          "description": "кг/м³.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "stock": {
+          "const": "rod",
+          "type": "string"
+        },
+        "diameter": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "length": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "density",
+        "stock",
+        "diameter",
+        "length"
+      ],
+      "type": "object"
+    },
+    "SheetMaterial": {
+      "additionalProperties": false,
+      "description": "Лист, з якого лазер вирізає деталі.",
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "kind": {
+          "$ref": "#/$defs/MaterialKind"
+        },
+        "density": {
+          "description": "кг/м³.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "stock": {
+          "const": "sheet",
+          "type": "string"
+        },
+        "thickness": {
+          "$ref": "#/$defs/Thickness"
+        },
+        "size": {
+          "$ref": "#/$defs/SheetSize"
+        },
+        "grain": {
+          "description": "Напрямок волокон відносно листа.",
+          "enum": [
+            "length",
+            "width",
+            "none"
+          ],
+          "type": "string"
+        },
+        "laser": {
+          "$ref": "#/$defs/LaserParams"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "density",
+        "stock",
+        "thickness",
+        "size",
+        "grain",
+        "laser"
+      ],
+      "type": "object"
+    },
+    "SheetSize": {
+      "additionalProperties": false,
+      "properties": {
+        "length": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "width": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "length",
+        "width"
+      ],
+      "type": "object"
+    },
+    "StripMaterial": {
+      "additionalProperties": false,
+      "description": "Рейка постійного перерізу; лазером не ріжеться (ADR-0006).",
+      "properties": {
+        "id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "kind": {
+          "$ref": "#/$defs/MaterialKind"
+        },
+        "density": {
+          "description": "кг/м³.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "stock": {
+          "const": "strip",
+          "type": "string"
+        },
+        "section": {
+          "$ref": "#/$defs/StripSection"
+        },
+        "length": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "density",
+        "stock",
+        "section",
+        "length"
+      ],
+      "type": "object"
+    },
+    "StripSection": {
+      "additionalProperties": false,
+      "properties": {
+        "width": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "height": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "width",
+        "height"
+      ],
+      "type": "object"
+    },
+    "Thickness": {
+      "additionalProperties": false,
+      "properties": {
+        "nominal": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "measured": {
+          "description": "Виміряна товщина; саме вона йде в розрахунок пазів.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "nominal",
+        "measured"
+      ],
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "materials": {
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "rod": "#/$defs/RodMaterial",
+            "sheet": "#/$defs/SheetMaterial",
+            "strip": "#/$defs/StripMaterial"
+          },
+          "propertyName": "stock"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/SheetMaterial"
+          },
+          {
+            "$ref": "#/$defs/StripMaterial"
+          },
+          {
+            "$ref": "#/$defs/RodMaterial"
+          }
+        ]
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "materials"
+  ],
+  "type": "object"
+}

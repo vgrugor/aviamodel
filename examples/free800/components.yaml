@@ -1,2 +1,3 @@
+# yaml-language-server: $schema=../../schemas/components.schema.json
 # Вільний політ: покупних компонентів немає (баласт рахує програма).
 components: []

@@ -1,0 +1,749 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Налаштування Avia (settings.yaml) — перевизначення вбудованих",
+  "$defs": {
+    "AeroSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "ncrit": {
+          "description": "Критерій переходу e^N для XFOIL (9 — звичайні умови, 5–7 — турбулентне повітря).",
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "default": 9.0
+        },
+        "alpha_min": {
+          "type": "number",
+          "description": "діапазон поляр, градуси",
+          "default": -6.0
+        },
+        "alpha_max": {
+          "type": "number",
+          "default": 14.0
+        },
+        "alpha_step": {
+          "description": "Діапазон і крок кута атаки для поляр, градуси.",
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "default": 0.5
+        },
+        "air_density": {
+          "description": "кг/м³.",
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "default": 1.225
+        },
+        "eta_h": {
+          "description": "Відношення швидкісного напору на оперенні до набігаючого.",
+          "exclusiveMinimum": 0,
+          "maximum": 1.2,
+          "type": "number",
+          "default": 0.9
+        },
+        "cd0_extra": {
+          "description": "Шкідливий опір (фюзеляж, оперення, вузли), віднесений до площі крила.",
+          "minimum": 0,
+          "type": "number",
+          "default": 0.01
+        },
+        "cl_margin": {
+          "description": "Розрахунковий CL не більший за цю частку CLmax крила.",
+          "exclusiveMaximum": 1,
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "default": 0.85
+        },
+        "np_bias": {
+          "description": "Поправка NP (частка САХ): аналітична модель дає NP позаду AVL (задача 06).",
+          "type": "number",
+          "default": 0.01
+        },
+        "fuselage_kf": {
+          "description": "Емпіричний K_f внеску фюзеляжу в NP (Perkins & Hage), на градус.",
+          "minimum": 0,
+          "type": "number",
+          "default": 0.008
+        },
+        "tail_cl_alpha_factor": {
+          "description": "dCl/dα пластини оперення як частка 2π.",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "type": "number",
+          "default": 0.9
+        },
+        "tail_cl_max": {
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "default": 0.7
+        },
+        "tail_cd0": {
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "default": 0.02
+        }
+      },
+      "type": "object"
+    },
+    "BuildSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "glue_factor": {
+          "description": "Маса клею як частка маси дерев'яних деталей.",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number",
+          "default": 0.1
+        },
+        "covering_g_per_dm2": {
+          "description": "Поверхнева густина обтяжки, г/дм².",
+          "minimum": 0,
+          "type": "number",
+          "default": 0.35
+        }
+      },
+      "type": "object"
+    },
+    "CombSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "delta": {
+          "description": "Пази гребінки від t − delta до t + delta, мм.",
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "default": 0.2
+        },
+        "step": {
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "default": 0.05
+        }
+      },
+      "type": "object"
+    },
+    "CriteriaSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "static_margin": {
+          "$ref": "#/$defs/Range",
+          "description": "Статичний запас, частка САХ."
+        },
+        "vh": {
+          "$ref": "#/$defs/Range"
+        },
+        "vv": {
+          "$ref": "#/$defs/Range"
+        },
+        "spiral_b": {
+          "$ref": "#/$defs/Range",
+          "description": "критерій спіральної стійкості без елеронів"
+        },
+        "wing_loading": {
+          "$ref": "#/$defs/Range",
+          "description": "Навантаження на крило, г/дм²."
+        },
+        "stall_speed": {
+          "$ref": "#/$defs/Range",
+          "description": "Швидкість зриву, м/с."
+        },
+        "ballast_fraction": {
+          "$ref": "#/$defs/Range",
+          "description": "Частка баласту в загальній масі."
+        }
+      },
+      "type": "object"
+    },
+    "FoamSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "te_glue_width": {
+          "description": "Найменша довжина скосу й склейки низу й верху обшивки біля ЗК, мм (зазвичай скіс\nдовший — від місця, де профіль тонший за дві обшивки).",
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "default": 12
+        },
+        "spar_position": {
+          "description": "Стінка лонжерона, частка хорди.",
+          "exclusiveMaximum": 0.6,
+          "exclusiveMinimum": 0.1,
+          "type": "number",
+          "default": 0.29
+        },
+        "spar_joint_offset": {
+          "description": "Мінімальна відстань стику стінки від стиків обшивки (корінь, злами), мм.",
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "default": 40
+        },
+        "rib_min_height": {
+          "description": "Найменша висота нервюри на лінії стінки лонжерона, мм: нижча — нервюра не\nвміщується (профіль затонкий для двох обшивок).",
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "default": 3
+        },
+        "rib_nose_min_height": {
+          "default": 0,
+          "description": "Носок нервюри зрізається, де він нижчий за це, мм; 0 — нервюра йде до внутрішньої\nповерхні обшивки біля носка.",
+          "minimum": 0,
+          "type": "number"
+        },
+        "rib_tab_length": {
+          "default": 12,
+          "description": "Виступи проміжних нервюр у наскрізні пази обшивки: довжина вздовж хорди, мм\n(0 — без виступів).",
+          "minimum": 0,
+          "type": "number"
+        },
+        "rib_tab_offset": {
+          "default": 15,
+          "description": "Центр виступу позаду осі стінки лонжерона, мм.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "spar_tab_length": {
+          "default": 12,
+          "description": "Виступи стінки лонжерона зверху й знизу в наскрізні пази обшивки: довжина вздовж\nрозмаху, мм (0 — без виступів).",
+          "minimum": 0,
+          "type": "number"
+        },
+        "spar_tab_pitch": {
+          "default": 0,
+          "description": "Найменша відстань між виступами стінки, мм; 0 — у кожному прольоті між нервюрами.",
+          "minimum": 0,
+          "type": "number"
+        },
+        "rib_tail_min_height": {
+          "default": 0,
+          "description": "Хвостик нервюри зрізається, де він нижчий за це, мм; 0 — нервюра йде до місця, де\nсходяться обшивки (тонкий кінець лишається).",
+          "minimum": 0,
+          "type": "number"
+        },
+        "modulus": {
+          "description": "Модуль пружності XPS, МПа (довідково; уточнюється тестом балки разом з міцністю).",
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "default": 12
+        },
+        "shear_modulus": {
+          "description": "Модуль зсуву XPS, МПа.",
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "default": 5
+        }
+      },
+      "type": "object"
+    },
+    "FreeFlightSettings": {
+      "additionalProperties": false,
+      "description": "Модель без керування (layout.control: none).",
+      "properties": {
+        "fit_nose": {
+          "default": true,
+          "description": "Підбирати довжину носа (вузли fuselage.side/plan з x < 0 масштабуються).",
+          "type": "boolean"
+        },
+        "nose_length": {
+          "$ref": "#/$defs/Range",
+          "default": {
+            "min": 60.0,
+            "max": null
+          },
+          "description": "Межі довжини носа від ПК крила, мм; без max — max_nose_to_tail × X стабілізатора."
+        },
+        "max_nose_to_tail": {
+          "default": 0.75,
+          "description": "Найдовший ніс як частка відстані від ПК крила до ПК стабілізатора.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "trim_ballast": {
+          "default": 2,
+          "description": "Баласт, що лишається для балансування в полі (можна додати й зняти), г.",
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "FuselageSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "ballast_bay_length": {
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "description": "відсік баласту від носа, мм",
+          "default": 40
+        },
+        "servo_bay_length": {
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "description": "відсік серво перед крилом, мм",
+          "default": 60
+        },
+        "former_pitch_max": {
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "description": "максимальна відстань між шпангоутами позаду крила, мм",
+          "default": 150
+        },
+        "former_min_inner_width": {
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "description": "вужче — шпангоут не ставиться (борти сходяться), мм",
+          "default": 12
+        },
+        "former_rim": {
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "description": "обід шпангоута навколо центрального вирізу, мм",
+          "default": 6
+        },
+        "former_tab_fraction": {
+          "exclusiveMaximum": 1,
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "description": "висота шипа шпангоута як частка його висоти",
+          "default": 0.4
+        },
+        "dowel_diameter": {
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "description": "штирі під гумки кріплення крила, мм",
+          "default": 5
+        },
+        "dowel_offset": {
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "description": "штир попереду ПК і позаду ЗК, мм",
+          "default": 15
+        },
+        "dowel_drop": {
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "description": "центр штиря нижче верхнього краю борту, мм",
+          "default": 7
+        }
+      },
+      "type": "object"
+    },
+    "NestingSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "part_spacing": {
+          "minimum": 0,
+          "type": "number",
+          "description": "відступ між деталями на листі, мм",
+          "default": 2.0
+        },
+        "sheet_margin": {
+          "minimum": 0,
+          "type": "number",
+          "description": "відступ від краю листа, мм",
+          "default": 3.0
+        }
+      },
+      "type": "object"
+    },
+    "PartsSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "min_web": {
+          "description": "Мінімальна ширина перемички між вирізами, мм.",
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "default": 3.0
+        },
+        "engrave_text_height": {
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "description": "висота гравійованого тексту, мм",
+          "default": 3.0
+        },
+        "lightening_holes": {
+          "type": "boolean",
+          "description": "полегшувальні отвори в нервюрах",
+          "default": false
+        },
+        "jig_tab_width": {
+          "description": "Ширина стапельної ніжки, мм.",
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "default": 8.0
+        },
+        "jig_tab_neck": {
+          "description": "Ширина перешийка ніжки як частка її ширини (там вона відламується).",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "type": "number",
+          "default": 0.4
+        },
+        "jig_clearance": {
+          "description": "Зазор між найнижчою точкою нервюр панелі й площиною стапеля, мм.",
+          "minimum": 0,
+          "type": "number",
+          "default": 3.0
+        }
+      },
+      "type": "object"
+    },
+    "Range": {
+      "additionalProperties": false,
+      "properties": {
+        "min": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": 5.0
+        },
+        "max": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": 0.1
+        }
+      },
+      "type": "object"
+    },
+    "ServoSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "arm_radius": {
+          "description": "Плече качалки серво, мм.",
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "default": 10
+        },
+        "throw_deg": {
+          "description": "Хід качалки в кожен бік, градуси.",
+          "exclusiveMinimum": 0,
+          "maximum": 90,
+          "type": "number",
+          "default": 40
+        },
+        "cutout_clearance": {
+          "minimum": 0,
+          "type": "number",
+          "description": "зазор вирізу під корпус серво, мм",
+          "default": 0.3
+        }
+      },
+      "type": "object"
+    },
+    "SizingSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "max_iterations": {
+          "minimum": 1,
+          "type": "integer",
+          "default": 30
+        },
+        "mass_tolerance": {
+          "description": "Збіжність ітерацій маси, г.",
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "default": 0.5
+        },
+        "max_corrections": {
+          "description": "Скільки разів автокорекція може змінювати параметри.",
+          "minimum": 0,
+          "type": "integer",
+          "default": 12
+        },
+        "stab_scale": {
+          "$ref": "#/$defs/Range",
+          "description": "Межі масштабу стабілізатора відносно заданого в project.yaml."
+        },
+        "fin_scale": {
+          "$ref": "#/$defs/Range"
+        },
+        "chord_scale": {
+          "$ref": "#/$defs/Range",
+          "description": "Межі масштабу хорд крила."
+        },
+        "re_step": {
+          "description": "Округлення Re для поляр (щоб кеш спрацьовував між ітераціями).",
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "default": 10000
+        }
+      },
+      "type": "object"
+    },
+    "StructureSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "load_factor": {
+          "description": "Розрахункове перевантаження n.",
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "default": 6.0
+        },
+        "safety_factor": {
+          "minimum": 1,
+          "type": "number",
+          "default": 1.5
+        },
+        "compressive_strength": {
+          "additionalProperties": {
+            "exclusiveMinimum": 0,
+            "type": "number"
+          },
+          "description": "Допустима міцність на стиск уздовж волокон за видом матеріалу, МПа.",
+          "type": "object",
+          "default": {
+            "balsa": 8,
+            "pine": 35,
+            "basswood": 30,
+            "plywood": 30,
+            "carbon": 600,
+            "foam": 0.25
+          }
+        },
+        "shear_strength": {
+          "additionalProperties": {
+            "exclusiveMinimum": 0,
+            "type": "number"
+          },
+          "description": "Допустима міцність на зсув (стінки), МПа.",
+          "type": "object",
+          "default": {
+            "balsa": 1.5,
+            "plywood": 5,
+            "basswood": 4,
+            "pine": 6,
+            "foam": 0.2
+          }
+        }
+      },
+      "type": "object"
+    },
+    "TailSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "elevator_chord_fraction": {
+          "exclusiveMaximum": 1,
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "description": "руль висоти — частка хорди стабілізатора",
+          "default": 0.3
+        },
+        "rudder_chord_fraction": {
+          "exclusiveMaximum": 1,
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "description": "руль напрямку — частка хорди кіля",
+          "default": 0.35
+        },
+        "elevator_throw_deg": {
+          "exclusiveMinimum": 0,
+          "maximum": 45,
+          "type": "number",
+          "description": "максимальне відхилення руля висоти",
+          "default": 15
+        },
+        "rudder_throw_deg": {
+          "exclusiveMinimum": 0,
+          "maximum": 60,
+          "type": "number",
+          "default": 30
+        },
+        "hinge_gap": {
+          "description": "Зазор між нерухомою частиною і рулем, мм.",
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "default": 0.4
+        },
+        "hinge_pitch": {
+          "description": "Крок міток під CA-петлі, мм.",
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "default": 60
+        },
+        "horn_base_length": {
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "description": "основа кабанчика, мм",
+          "default": 20
+        },
+        "horn_hole_diameter": {
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "description": "отвір під тягу / Z-згин, мм",
+          "default": 1.6
+        },
+        "thickness_by_area": {
+          "items": {
+            "$ref": "#/$defs/ThicknessRule"
+          },
+          "minItems": 1,
+          "type": "array",
+          "description": "рекомендована товщина листа оперення за площею",
+          "default": [
+            {
+              "max_area": 4.0,
+              "thickness": 3.0
+            },
+            {
+              "max_area": 7.0,
+              "thickness": 4.0
+            },
+            {
+              "max_area": 1000,
+              "thickness": 5.0
+            }
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "TapeSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "width": {
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "default": 45
+        },
+        "thickness": {
+          "description": "мм, з клеєм.",
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "default": 0.04
+        },
+        "g_per_dm2": {
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "default": 0.4
+        },
+        "tensile_n_per_cm": {
+          "description": "Розривне зусилля на 1 см ширини, Н.",
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "default": 40
+        },
+        "overlap": {
+          "description": "Перехлест сусідніх смуг, мм.",
+          "minimum": 0,
+          "type": "number",
+          "default": 5
+        },
+        "modulus": {
+          "description": "Модуль пружності плівки скотчу, МПа.",
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "default": 2000
+        }
+      },
+      "type": "object"
+    },
+    "ThicknessRule": {
+      "additionalProperties": false,
+      "properties": {
+        "max_area": {
+          "description": "дм².",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "thickness": {
+          "description": "Мінімальна рекомендована товщина листа, мм.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "WingSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "rib_pitch_max": {
+          "description": "Максимальна відстань між сусідніми нервюрами (уздовж панелі), мм.",
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "default": 60
+        },
+        "spar_position": {
+          "description": "Положення лонжерона, частка хорди від передньої кромки.",
+          "exclusiveMaximum": 0.6,
+          "exclusiveMinimum": 0.1,
+          "type": "number",
+          "default": 0.3
+        },
+        "dihedral_brace_length": {
+          "description": "Довжина накладки V з кожного боку стику, мм.",
+          "exclusiveMinimum": 0,
+          "type": "number",
+          "default": 80
+        }
+      },
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "wing": {
+      "$ref": "#/$defs/WingSettings"
+    },
+    "aero": {
+      "$ref": "#/$defs/AeroSettings"
+    },
+    "parts": {
+      "$ref": "#/$defs/PartsSettings"
+    },
+    "fuselage": {
+      "$ref": "#/$defs/FuselageSettings"
+    },
+    "tail": {
+      "$ref": "#/$defs/TailSettings"
+    },
+    "servo": {
+      "$ref": "#/$defs/ServoSettings"
+    },
+    "foam": {
+      "$ref": "#/$defs/FoamSettings",
+      "description": "крило foam_wrap (ADR-0008)"
+    },
+    "tape": {
+      "$ref": "#/$defs/TapeSettings",
+      "description": "канцелярський пакувальний скотч (BOPP), довідково"
+    },
+    "free_flight": {
+      "$ref": "#/$defs/FreeFlightSettings",
+      "default": {
+        "fit_nose": true,
+        "nose_length": {
+          "max": null,
+          "min": 60.0
+        },
+        "max_nose_to_tail": 0.75,
+        "trim_ballast": 2.0
+      },
+      "description": "layout.control: none — модель без керування"
+    },
+    "build": {
+      "$ref": "#/$defs/BuildSettings"
+    },
+    "structure": {
+      "$ref": "#/$defs/StructureSettings"
+    },
+    "sizing": {
+      "$ref": "#/$defs/SizingSettings"
+    },
+    "criteria": {
+      "$ref": "#/$defs/CriteriaSettings"
+    },
+    "comb": {
+      "$ref": "#/$defs/CombSettings"
+    },
+    "nesting": {
+      "$ref": "#/$defs/NestingSettings"
+    }
+  },
+  "type": "object"
+}

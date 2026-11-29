@@ -1,0 +1,246 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Калібрування Avia (calibration.yaml)",
+  "$defs": {
+    "AssemblyWeighing": {
+      "additionalProperties": false,
+      "description": "Зважений вузол після склеювання, до обтяжки — калібрує частку клею.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "groups": {
+          "items": {
+            "enum": [
+              "wing",
+              "fuselage",
+              "tail"
+            ],
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "mass": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "groups",
+        "mass"
+      ],
+      "type": "object"
+    },
+    "BeamTest": {
+      "additionalProperties": false,
+      "description": "Тест балки: смуга листа зі скотчем знизу на двох опорах, вантаж у центрі до зламу.",
+      "properties": {
+        "material": {
+          "type": "string"
+        },
+        "span": {
+          "description": "Відстань між опорами, мм.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "width": {
+          "description": "Ширина смуги, мм.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "load": {
+          "description": "Вантаж у центрі, при якому балка зламалась, г.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "material",
+        "span",
+        "width",
+        "load"
+      ],
+      "type": "object"
+    },
+    "CombResult": {
+      "additionalProperties": false,
+      "description": "Результат калібрувальної гребінки (avia comb).",
+      "properties": {
+        "material": {
+          "type": "string"
+        },
+        "best_clearance": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Підпис паза з найкращою посадкою, мм (стає fit_clearance)."
+        },
+        "tab_width": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Виміряна ширина шипа-зразка (номінал 10.00), мм."
+        }
+      },
+      "required": [
+        "material"
+      ],
+      "type": "object"
+    },
+    "FlightTrim": {
+      "additionalProperties": false,
+      "properties": {
+        "cg_x": {
+          "description": "ЦТ після підгонки польотами (модель летить так, як задумано), мм від ПК кореня.",
+          "type": "number"
+        },
+        "note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "cg_x"
+      ],
+      "type": "object"
+    },
+    "ModelMeasurement": {
+      "additionalProperties": false,
+      "properties": {
+        "mass": {
+          "description": "Готова модель з компонентами й баластом, г.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "ballast": {
+          "default": 0.0,
+          "description": "Скільки баласту фактично стоїть, г.",
+          "minimum": 0,
+          "type": "number"
+        },
+        "cg_x": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Виміряний ЦТ від ПК кореня крила, мм."
+        }
+      },
+      "required": [
+        "mass"
+      ],
+      "type": "object"
+    },
+    "Weighing": {
+      "additionalProperties": false,
+      "description": "Зважені вирізані деталі (без клею й обтяжки).",
+      "properties": {
+        "parts": {
+          "description": "id деталей або шаблони (fnmatch), напр. [\"W-R0*\"].",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "count": {
+          "default": 1,
+          "description": "Скільки штук на вагах разом (для пари однакових деталей — 2).",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "mass": {
+          "description": "г.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "parts",
+        "mass"
+      ],
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "comb": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/CombResult"
+      },
+      "type": "array"
+    },
+    "beam_tests": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/BeamTest"
+      },
+      "type": "array"
+    },
+    "weighed": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Weighing"
+      },
+      "type": "array"
+    },
+    "assemblies": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/AssemblyWeighing"
+      },
+      "type": "array"
+    },
+    "model": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ModelMeasurement"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "flight": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FlightTrim"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    }
+  },
+  "type": "object"
+}

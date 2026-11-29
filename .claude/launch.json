@@ -4,8 +4,42 @@
     {
       "name": "viewer",
       "runtimeExecutable": "python3",
-      "runtimeArgs": ["-m", "http.server", "8765", "--directory", "examples/glider/out"],
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8765",
+        "--directory",
+        "examples/glider/out"
+      ],
       "port": 8765
+    },
+    {
+      "name": "ui",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": [
+        "run",
+        "avia",
+        "serve",
+        "examples/free800",
+        "--port",
+        "8770",
+        "--no-browser"
+      ],
+      "port": 8770
+    },
+    {
+      "name": "ui-rc",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": [
+        "run",
+        "avia",
+        "serve",
+        "examples/foam800",
+        "--port",
+        "8771",
+        "--no-browser"
+      ],
+      "port": 8771
     }
   ]
 }

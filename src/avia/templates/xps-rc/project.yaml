@@ -1,0 +1,66 @@
+# RC-планер 80 см з XPS (підкладка під підлогу 3 і 4.5 мм) і пакувального скотчу.
+# Крило foam_wrap (ADR-0008): обгортальна обшивка зі скотчем ззовні, нервюри й стінка
+# лонжерона «у замок». Запуск з руки (settings.yaml: n = 3). Діодний лазер.
+# Одиниці: мм, г, градуси. Осі: X назад, Y праворуч, Z вгору.
+
+name: "Планер 800 XPS"
+type: glider
+preset: thermal
+span: 800
+
+layout:
+  motor: none
+  wing_position: high
+  tail: conventional
+
+laser:
+  bed: {x: 600, y: 400}
+
+wing:
+  construction: foam_wrap
+  # 12% — з обшивкою 3 мм тонші профілі (AG35 8.7%) не лишають місця для нервюр
+  root_chord: 120
+  root_airfoil: naca2412
+  panels:
+    - {length: 250, tip_chord: 115, dihedral_deg: 0}     # центроплан, плаский
+    - {length: 150, tip_chord: 100, dihedral_deg: 20}    # вуха; закрутки немає (XPS)
+  materials:
+    rib: xps-4.5
+    heavy_rib: xps-4.5
+    skin: xps-3
+    spar_web: xps-4.5
+
+fuselage:
+  side:
+    - {x: -110, top: 12, bottom: -16}
+    - {x: -80,  top: 14, bottom: -26}
+    - {x: 0,    top: 14, bottom: -26}
+    - {x: 120,  top: 12, bottom: -20}
+    - {x: 445,  top: 5,  bottom: -5}
+  plan:
+    - {x: -110, width: 30}
+    - {x: -80,  width: 46}
+    - {x: 120,  width: 46}
+    - {x: 445,  width: 12}
+  materials:
+    side: xps-3          # ззовні скотч — ліва й права дзеркальні
+    former: xps-4.5
+    doubler: xps-3
+    bottom: xps-3
+    deck: xps-3
+
+tail:
+  # фюзеляж закінчується (445) до шарніра руля висоти (400 + 0.7·70 = 449)
+  stabilizer: {x_le: 400, root_chord: 70, tip_chord: 50, span: 240, sweep_deg: 5}
+  fin: {x_le: 395, root_chord: 75, tip_chord: 45, span: 90, sweep_deg: 25}
+  materials:
+    stabilizer: xps-3
+    fin: xps-3
+    pushrod: carbon-rod-2
+
+components:
+  servos: [servo-9g, servo-9g]
+  receiver: rx-4ch
+  battery: nimh-4xaaa
+  horn: horn-std          # покупні пластикові
+  servo_tray: tray-std
