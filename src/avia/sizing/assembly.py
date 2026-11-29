@@ -114,7 +114,9 @@ class SectionCache:
                 alpha_max=a.alpha_max,
                 alpha_step=a.alpha_step,
             )
-            self._cache[key] = SectionAero.from_polar(compute_polar(airfoil, req))
+            self._cache[key] = SectionAero.from_polar(
+                compute_polar(airfoil, req, timeout=a.xfoil_timeout)
+            )
         return self._cache[key]
 
 

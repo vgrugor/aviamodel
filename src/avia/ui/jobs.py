@@ -1,8 +1,9 @@
-"""Фонова генерація для інтерфейсу (задача ui/05): ``avia design`` окремим процесом.
+"""Фонові запуски для інтерфейсу: ``avia design`` (ui/05) і ``avia airfoils`` (підбір
+профілю, airfoil-search/03) окремим процесом.
 
-Одночасно — один запуск. Вивід (stdout і stderr разом) накопичується рядками; сторінка
-забирає нові рядки за номером (``since``). По завершенні — код виходу; підсумок пише
-сам ``avia design`` у ``out/summary.json``.
+Одночасно — один запуск (будь-якого виду). Вивід (stdout і stderr разом) накопичується
+рядками; сторінка забирає нові рядки за номером (``since``). По завершенні — код виходу;
+підсумки пишуть самі команди (``out/summary.json``, ``out/airfoils.json``).
 """
 
 from __future__ import annotations
@@ -20,23 +21,26 @@ class Job:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self.state = "idle"  # idle | running | done
+        self.kind = "design"  # design | airfoils
         self.lines: list[str] = []
         self.code: int | None = None
         self.started: float | None = None
         self.finished: float | None = None
 
-    def start(self, project_yaml: Path) -> bool:
-        """Запустити генерацію; False — уже йде інша."""
+    def start(self, project_yaml: Path, kind: str = "design", args: tuple[str, ...] = ()) -> bool:
+        """Запустити ``avia <kind>``; False — уже йде інший запуск."""
         with self._lock:
             if self.state == "running":
                 return False
-            self.state, self.lines, self.code = "running", [], None
+            self.state, self.lines, self.code, self.kind = "running", [], None, kind
             self.started, self.finished = time.time(), None
-        threading.Thread(target=self._run, args=(Path(project_yaml),), daemon=True).start()
+        threading.Thread(
+            target=self._run, args=(Path(project_yaml), kind, tuple(args)), daemon=True
+        ).start()
         return True
 
-    def _run(self, project_yaml: Path) -> None:
-        cmd = [sys.executable, "-m", "avia.cli", "design", str(project_yaml)]
+    def _run(self, project_yaml: Path, kind: str, args: tuple[str, ...] = ()) -> None:
+        cmd = [sys.executable, "-m", "avia.cli", kind, str(project_yaml), *args]
         env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
         code = 1
         try:
@@ -67,6 +71,7 @@ class Job:
             end = self.finished or time.time()
             return {
                 "state": self.state,
+                "kind": self.kind,
                 "code": self.code,
                 "lines": self.lines[since:],
                 "total": len(self.lines),

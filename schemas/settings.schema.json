@@ -52,6 +52,12 @@
           "type": "number",
           "default": 0.85
         },
+        "xfoil_timeout": {
+          "default": 120,
+          "description": "Найдовше очікування однієї поляри XFOIL, с (при малих Re XFOIL інколи не сходиться й\nзависає).",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
         "np_bias": {
           "description": "Поправка NP (частка САХ): аналітична модель дає NP позаду AVL (задача 06).",
           "type": "number",

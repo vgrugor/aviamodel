@@ -462,6 +462,46 @@ def _schema(args: argparse.Namespace) -> int:
     return 0
 
 
+def _airfoils(args: argparse.Namespace) -> int:
+    """Підбір профілю: перебір кандидатів з повним розрахунком, таблиця за зниженням."""
+    from .sizing.survey import WARNING, survey, to_json
+
+    try:
+        project = load_project(args.project)
+    except ConfigError as e:
+        return _report(e.issues)
+    print(f"Проєкт: {project.spec.name}; поточний профіль {project.spec.wing.root_airfoil}")
+
+    def progress(i: int, n: int, name: str) -> None:
+        print(f"  профіль {i}/{n}: {name}", flush=True)
+
+    rows = survey(project, names=args.only, timeout=args.timeout, progress=progress)
+    out = Path(args.out) if args.out else project.base_dir / "out"
+    out.mkdir(parents=True, exist_ok=True)
+    _write_json(out / "airfoils.json", to_json(rows, project))
+
+    cols = [("профіль", 10), ("t,%", 5), ("f,%", 4), ("зниж.", 6), ("якість", 6), ("V", 5)]
+    cols += [("кут", 5), ("маса", 5), ("бал.", 5)]
+    head = " ".join(f"{n:{w}}" if i == 0 else f"{n:>{w}}" for i, (n, w) in enumerate(cols))
+    head += "  критерії"
+    print()
+    print(head)
+    for r in rows:
+        mark = "*" if r.current else " "
+        if r.status != "ok":
+            print(f"{mark}{r.airfoil:9} {r.thickness:5.1f} {r.camber:4.1f}  — {r.reason}")
+            continue
+        crit = "✅" if r.criteria_ok else "❌ " + ", ".join(r.failing)
+        print(
+            f"{mark}{r.airfoil:9} {r.thickness:5.1f} {r.camber:4.1f} {r.sink:6.3f} "
+            f"{r.l_over_d:6.1f} {r.v:5.2f} {r.wing_incidence:5.1f} {r.mass:5.0f} "
+            f"{r.ballast:5.1f}  {crit}"
+        )
+    print(f"\n* — поточний; зниження, м/с; кут установки крила, °. Попередження: {WARNING}.")
+    print(f"результат: {out / 'airfoils.json'}")
+    return 0
+
+
 def _new(args: argparse.Namespace) -> int:
     """Новий проєкт із шаблону."""
     from .templates import TEMPLATES, NewProjectError, create_project
@@ -532,6 +572,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     schema.add_argument("--out", help="тека для схем (за замовчуванням schemas/)")
     schema.set_defaults(func=_schema)
+
+    af = sub.add_parser("airfoils", help="підбір профілю: перебір кандидатів за зниженням")
+    af.add_argument("project", help="шлях до project.yaml")
+    af.add_argument("--only", nargs="*", help="лише ці профілі (поточний — завжди)")
+    af.add_argument(
+        "--timeout", type=float, default=30.0, help="найдовше очікування поляри XFOIL, с"
+    )
+    af.add_argument("--out", help="тека результатів (за замовчуванням out/ поруч з проєктом)")
+    af.set_defaults(func=_airfoils)
 
     new = sub.add_parser("new", help="новий проєкт із шаблону")
     new.add_argument("dir", nargs="?", help="тека нового проєкту (не має існувати)")

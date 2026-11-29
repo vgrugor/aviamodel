@@ -14,6 +14,8 @@
   зберігаються, ``ui.yamlio``); з помилками нічого не записується;
 - ``POST /api/generate`` — зберегти й запустити ``avia design`` у фоні (``ui.jobs``);
   одночасно один запуск (інакше 409); ``GET /api/job?since=N`` — стан і нові рядки виводу;
+- ``POST /api/survey`` — зберегти й запустити підбір профілю (``avia airfoils``) у фоні —
+  той самий механізм і обмеження «один запуск», що й генерація;
 - ``GET /api/sheet/<файл>.svg``, ``/api/comb/<файл>.svg`` — попередній перегляд DXF листа
   чи гребінки;
 - ``POST /api/comb`` — калібрувальні гребінки (як ``avia comb``) в ``out/comb/``;
@@ -29,6 +31,7 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import sys
 import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -101,6 +104,7 @@ class Workspace:
                 "model.glb",
                 "summary.json",
                 "parts.json",
+                "airfoils.json",
             )
             if (self.out / name).is_file()
         ]
@@ -269,19 +273,24 @@ def make_server(base: Path, port: int = 0) -> ThreadingHTTPServer:
             except (ValueError, UnicodeDecodeError) as e:
                 self._json({"error": str(e)}, HTTPStatus.BAD_REQUEST)
                 return
-            if path == "/api/generate":
+            if path in ("/api/generate", "/api/survey"):
+                kind = "design" if path == "/api/generate" else "airfoils"
                 if job.state == "running":
                     self._json(
-                        {"error": "генерація вже йде — дочекайтеся завершення"}, HTTPStatus.CONFLICT
+                        {"error": "вже йде генерація чи підбір профілю — дочекайтеся завершення"},
+                        HTTPStatus.CONFLICT,
                     )
                     return
                 written, issues = ws.save(body.get("data") or {})
                 if issues:
                     self._json({"written": [], "issues": issues}, HTTPStatus.UNPROCESSABLE_ENTITY)
                     return
-                if not job.start(ws.base / "project.yaml"):
+                only = [str(n) for n in body.get("only") or [] if str(n).isidentifier()]
+                extra = ("--only", *only) if kind == "airfoils" and only else ()
+                if not job.start(ws.base / "project.yaml", kind, extra):
                     self._json(
-                        {"error": "генерація вже йде — дочекайтеся завершення"}, HTTPStatus.CONFLICT
+                        {"error": "вже йде генерація чи підбір профілю — дочекайтеся завершення"},
+                        HTTPStatus.CONFLICT,
                     )
                     return
                 self._json({"written": written, "issues": [], "started": True})
@@ -350,7 +359,22 @@ def make_server(base: Path, port: int = 0) -> ThreadingHTTPServer:
 
 
 def serve(base: Path, port: int = 8770, open_browser: bool = True) -> int:
-    server = make_server(base, port)
+    import errno
+
+    server = None
+    for p in range(port, port + 20):
+        try:
+            server = make_server(base, p)
+            break
+        except OSError as e:
+            if e.errno != errno.EADDRINUSE:
+                raise
+            # порт зайнятий (напр. уже запущений avia serve) — наступний
+    if server is None:
+        print(f"порти {port}–{port + 19} зайняті — вкажіть інший: --port", file=sys.stderr)
+        return 2
+    if server.server_address[1] != port:
+        print(f"порт {port} зайнятий — беру {server.server_address[1]}")
     url = f"http://{HOST}:{server.server_address[1]}/"
     print(f"Avia: {server.workspace.base}")  # type: ignore[attr-defined]
     print(f"інтерфейс: {url}  (зупинити — Ctrl+C)")

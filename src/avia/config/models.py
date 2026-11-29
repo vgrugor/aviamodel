@@ -231,6 +231,9 @@ class AeroSettings(Strict):
     """Шкідливий опір (фюзеляж, оперення, вузли), віднесений до площі крила."""
     cl_margin: Annotated[float, Field(gt=0, lt=1)]
     """Розрахунковий CL не більший за цю частку CLmax крила."""
+    xfoil_timeout: Positive = 120.0
+    """Найдовше очікування однієї поляри XFOIL, с (при малих Re XFOIL інколи не сходиться й
+    зависає)."""
     np_bias: float
     """Поправка NP (частка САХ): аналітична модель дає NP позаду AVL (задача 06)."""
     fuselage_kf: NonNegative

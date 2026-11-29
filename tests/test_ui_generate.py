@@ -133,3 +133,19 @@ def test_comb_from_ui_matches_cli(served, tmp_path):
     # ескіз гребінки — по деталях, а не по всій зоні листа
     vb = [float(v) for v in svg.split(b'viewBox="')[1].split(b'"')[0].split()]
     assert vb[2] < 300
+
+
+def test_survey_from_ui(served):
+    srv, base = served
+    data = call(base + "/api/project")[1]["data"]
+    code, body = call(base + "/api/survey", {"data": data, "only": ["e214", "../evil"]})
+    assert code == 200 and body["started"]
+    assert call(base + "/api/generate", {"data": data})[0] == 409  # один запуск
+    srv.job.wait()
+    snap = call(base + "/api/job")[1]
+    assert snap["kind"] == "airfoils" and snap["code"] == 0
+    assert any("профіль 2/2: e214" in line for line in snap["lines"]), snap["lines"]
+    project = call(base + "/api/project")[1]
+    assert "airfoils.json" in project["outputs"]
+    rows = call(base + "/out/airfoils.json")[1]["rows"]
+    assert {r["airfoil"] for r in rows} == {"naca2412", "e214"}

@@ -443,6 +443,60 @@ function arrayField(ctx, sch, path, label, outer) {
   return box;
 }
 
+// ---------------------------------------------------------------- підбір профілю
+function surveyProgressText() {
+  const lines = S.job?.lines || [];
+  let m = null;
+  for (const l of lines) { const x = l.match(/профіль (\d+)\/(\d+): (\S+)/); if (x) m = x; }
+  const secs = Math.round(S.job?.elapsed || 0);
+  return m ? `профіль ${m[1]} з ${m[2]}: ${m[3]} — ${secs} с` : `підготовка (підбір носа, поточний профіль)… ${secs} с`;
+}
+function updateSurveyProgress() {
+  const el = document.getElementById("survey-progress");
+  if (el) el.textContent = surveyProgressText();
+  if (S.job.state !== "running") render();
+}
+function applyAirfoil(name) {
+  const ctx = ctxFor("project");
+  const wing = clone(S.data.project.wing);
+  wing.root_airfoil = name;
+  for (const p of wing.panels || []) delete p.tip_airfoil;
+  S.appliedAirfoil = name;
+  changed(ctx, ["wing"], wing, { rerender: true });
+  setTimeout(save, 400); // після перевірки — зберегти
+}
+function surveyCard() {
+  const running = S.job?.state === "running";
+  const mine = running && S.job.kind === "airfoils";
+  const box = h("div", { class: "card" }, h("h2", {}, "Підбір профілю"));
+  box.append(h("p", { class: "hint" }, "Перебір профілів бібліотеки й сімейства NACA з повним розрахунком моделі для кожного; сортування — за швидкістю зниження. Перший запуск — кілька хвилин (поляри XFOIL), далі — з кешу."));
+  const btn = h("button", { class: "primary", onclick: () => generate("airfoils"), disabled: running || S.issues.length > 0 ? true : null },
+    mine ? "Підбір іде…" : S.airfoils ? "Підібрати знову" : "Підібрати профіль");
+  box.append(h("div", { class: "ctl" }, btn, mine ? h("span", { class: "muted", id: "survey-progress" }, surveyProgressText()) : null));
+  if (S.job?.kind === "airfoils" && S.job.state === "done" && S.job.code !== 0) box.append(h("p", { class: "bad" }, `підбір завершився з помилкою (код ${S.job.code}) — див. вивід на панелі «Генерація»`));
+  if (S.appliedAirfoil) box.append(h("p", { class: "ok" }, `Застосовано ${S.appliedAirfoil} — натисніть «Згенерувати», щоб перерахувати модель.`));
+  const data = S.airfoils;
+  if (!data) return box;
+  box.append(h("p", { class: "bad" }, "⚠ " + data.warning));
+  const cur = (S.data.project.wing.root_airfoil || "").toLowerCase();
+  const t = h("table", { class: "grid" }, h("tr", {}, ["профіль", "t, %", "вигн., %", "зниження, м/с", "якість", "V, м/с", "кут, °", "маса, г", "баласт, г", "скіс, мм", "критерії", ""].map((x) => h("th", {}, x))));
+  for (const r of data.rows) {
+    const isCur = r.airfoil.toLowerCase() === cur;
+    const name = h("td", {}, h("b", {}, r.airfoil), isCur ? h("span", { class: "muted" }, " (поточний)") : null);
+    if (r.status !== "ok") {
+      t.append(h("tr", { class: "muted" }, name, h("td", {}, fmt(r.thickness)), h("td", {}, fmt(r.camber)), h("td", { colspan: 9 }, r.reason)));
+      continue;
+    }
+    const crit = r.criteria_ok ? h("span", { class: "ok" }, "✅") : h("span", { class: "bad", title: r.failing.join(", ") }, "❌ " + r.failing.join(", "));
+    const apply = isCur ? h("span", { class: "muted" }, "—") : h("button", { onclick: () => applyAirfoil(r.airfoil), disabled: running ? true : null }, "Застосувати");
+    t.append(h("tr", {}, name, h("td", {}, fmt(r.thickness)), h("td", {}, fmt(r.camber)), h("td", {}, fmt(r.sink, 3)),
+      h("td", {}, fmt(r.l_over_d)), h("td", {}, fmt(r.v, 2)), h("td", {}, fmt(r.wing_incidence)), h("td", {}, fmt(r.mass, 0)),
+      h("td", {}, fmt(r.ballast)), h("td", {}, fmt(r.bevel, 0)), h("td", {}, crit), h("td", {}, apply)));
+  }
+  box.append(t, h("p", { class: "hint" }, "Спершу — що проходять усі критерії; далі — пораховані з проблемами (числам довіряти менше); сірим — непридатні. «Застосувати» ставить профіль на все крило й зберігає project.yaml."));
+  return box;
+}
+
 // ---------------------------------------------------------------- гребінки й порівняння
 const STAGE_OF = { comb: "comb", beam_tests: "beam", weighed: "weighed", assemblies: "assemblies", model: "model", flight: "flight" };
 function combPanel() {
@@ -647,6 +701,7 @@ function render() {
   const main = document.getElementById("section");
   const open = [...main.querySelectorAll("details[open]")].map((d) => d.dataset.group);
   main.replaceChildren(card);
+  if (sec.id === "wing") main.append(surveyCard());
   open.forEach((g) => { const d = main.querySelector(`details[data-group="${g}"]`); if (d) d.open = true; });
   document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.dataset.id === sec.id));
   window.scrollTo(0, scroll);
@@ -723,9 +778,10 @@ const STAGES = [
   [/звіт:/, "звіт"],
 ];
 let poll = null;
-async function generate() {
+async function generate(kind = "design") {
   if (S.job && S.job.state === "running") return;
-  const r = await fetch("/api/generate", { method: "POST", headers: { "Content-Type": "application/json" },
+  const url = kind === "airfoils" ? "/api/survey" : "/api/generate";
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ data: S.data }) });
   const body = await r.json();
   if (r.status === 422) {
@@ -738,12 +794,14 @@ async function generate() {
     S.genError = body.error || "не вдалося запустити";
   } else {
     S.genError = null;
+    if (kind === "design") S.appliedAirfoil = null;
     S.original = clone(S.data);
     document.getElementById("dirty").textContent = body.written.length ? "збережено: " + body.written.join(", ") : "";
-    S.job = { state: "running", lines: [], code: null, elapsed: 0 };
+    S.job = { state: "running", kind, lines: [], code: null, elapsed: 0 };
     startPolling();
   }
   showGen();
+  if (current === "wing") render();
 }
 function startPolling() {
   clearInterval(poll);
@@ -755,6 +813,7 @@ function startPolling() {
       await refreshOutputs();
     }
     showGen();
+    if (current === "wing" && S.job.kind === "airfoils") updateSurveyProgress();
   }, 500);
 }
 async function refreshOutputs() {
@@ -764,23 +823,30 @@ async function refreshOutputs() {
   if (S.outputs.includes("parts.json")) {
     try { S.parts = await (await fetch(`/out/parts.json?t=${S.stamp}`)).json(); } catch { S.parts = null; }
   }
+  S.airfoils = null;
+  if (S.outputs.includes("airfoils.json")) {
+    try { S.airfoils = await (await fetch(`/out/airfoils.json?t=${S.stamp}`)).json(); } catch { S.airfoils = null; }
+  }
   S.summary = null;
   if (S.outputs.includes("summary.json")) {
     try { S.summary = await (await fetch(`/out/summary.json?t=${S.stamp}`)).json(); } catch { S.summary = null; }
   }
-  if (isView(current) || current.startsWith("cal-")) render();
+  if (isView(current) || current.startsWith("cal-") || current === "wing") render();
 }
 function showGen() {
   const el = document.getElementById("gen");
   const running = S.job && S.job.state === "running";
-  const btn = h("button", { class: "primary", onclick: generate,
+  const btn = h("button", { class: "primary", onclick: () => generate("design"),
     disabled: running || S.issues.length > 0,
     title: S.issues.length ? "спершу виправте помилки" : "зберегти й розрахувати модель" },
-    running ? "Генерується…" : "Згенерувати");
+    running ? (S.job.kind === "airfoils" ? "Йде підбір профілю…" : "Генерується…") : "Згенерувати");
   const parts = [h("div", { class: "ctl" }, btn,
     S.outputs.length ? h("button", { onclick: () => fetch("/api/open-out", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }) }, "Відкрити теку out/") : null)];
   if (S.genError) parts.push(h("p", { class: "bad" }, S.genError));
-  if (S.job && S.job.state !== "idle") {
+  if (S.job && S.job.state !== "idle" && S.job.kind === "airfoils" && running) {
+    parts.push(h("p", { class: "muted" }, "йде підбір профілю — див. розділ «Крило»"));
+  }
+  if (S.job && S.job.state !== "idle" && S.job.kind !== "airfoils") {
     let stage = "запуск";
     for (const line of S.job.lines) for (const [re, label] of STAGES) if (re.test(line.trim())) stage = label;
     const secs = Math.round(S.job.elapsed || 0);

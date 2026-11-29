@@ -134,3 +134,25 @@ def test_post_from_other_site_is_forbidden(server):
     port = srv.server_address[1]
     assert post(base + "/api/validate", {"data": {}}, origin="https://evil.example")[0] == 403
     assert post(base + "/api/validate", {"data": {}}, origin=f"http://localhost:{port}")[0] == 200
+
+
+def test_serve_picks_next_port_when_busy(tmp_path, monkeypatch, capsys):
+    from avia.ui import server as srv_mod
+
+    dst = tmp_path / "p"
+    shutil.copytree(ROOT / "examples/free800", dst, ignore=shutil.ignore_patterns("out"))
+    busy = make_server(dst, 0)
+    port = busy.server_address[1]
+    started = {}
+
+    def fake_forever(self, *a, **k):
+        started["port"] = self.server_address[1]
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(srv_mod.ThreadingHTTPServer, "serve_forever", fake_forever)
+    try:
+        assert srv_mod.serve(dst, port, open_browser=False) == 0
+    finally:
+        busy.server_close()
+    assert started["port"] != port
+    assert f"порт {port} зайнятий" in capsys.readouterr().out
