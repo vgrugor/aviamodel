@@ -42,6 +42,8 @@ class ReportData:
     warnings: list[str]
     n_split: int
     calibration: CalibrationReport | None = None
+    dowels: tuple = ()
+    """Перевірка паличок під гумки крила (``structure.dowels.DowelCheck``)."""
 
 
 def _free_flight_card(r: SizingResult) -> str:
@@ -361,6 +363,41 @@ def write_report(out: Path, data: ReportData) -> Path:
         )
         + "</details>"
     )
+
+    # ---- палички під гумки крила
+    if data.dowels:
+        fs = r.project.settings.fuselage
+        add("<h3>Кріплення крила гумками</h3>")
+        add(
+            f'<p class="sub">Натяг гумок {fs.band_tension:g} Н на паличку, порівну на два борти, '
+            f"коефіцієнт безпеки {r.project.settings.structure.safety_factor:g}. Наближена оцінка "
+            "(довідкові міцності; скотч не враховано — це запас).</p>"
+        )
+        add(
+            _table(
+                ["X, мм", "Шари", "До краю, мм", "Сила на борт, Н", "Зминання", "Виривання"],
+                [
+                    [
+                        _num(c.x, 0),
+                        e(" + ".join(f"{mid} {t:g}" for mid, t in c.layers)),
+                        _num(c.edge),
+                        _num(c.force),
+                        f'<span class="{"ok" if c.margin_bearing >= 0 else "bad"}">'
+                        f"{c.bearing:.1f} Н ({c.margin_bearing:+.0%})</span>",
+                        f'<span class="{"ok" if c.margin_tearout >= 0 else "bad"}">'
+                        f"{c.tearout:.1f} Н ({c.margin_tearout:+.0%})</span>",
+                    ]
+                    for c in data.dowels
+                ],
+                {0, 2, 3},
+            )
+        )
+        if r.project.materials[spec.fuselage.materials.side].kind.value == "foam":
+            add(
+                '<p class="sub">Біля кожного отвору наклейте ззовні на борт смугу скотчу вздовж '
+                "фюзеляжу (~60 мм) через отвір і проколіть отвір — скотч не дасть паличці "
+                "вирвати піну до краю.</p>"
+            )
 
     # ---- геометрія
     add('<h2 id="geometry">Геометрія</h2>')

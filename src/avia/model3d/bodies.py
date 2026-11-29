@@ -34,7 +34,7 @@ class Body:
     """Екземпляр: id деталі + сторона (``-R``/``-L``), якщо деталей пара."""
     part: str
     kind: str
-    """rib, sheeting, strip, side, doubler, former, plate, tail, horn, tray, pushrod."""
+    """rib, sheeting, strip, side, doubler, pad, former, plate, tail, horn, tray, pushrod."""
     group: str
     """wing, fuselage, tail."""
     material: str
@@ -287,15 +287,16 @@ def _fuselage_bodies(asm: Assembly) -> list[Body]:
     formers = {f.id: f for f in fg.formers}
     for part in asm.fuselage_parts:
         t = _thickness(asm, part)
-        if part.id in ("F-SIDE", "F-DBL"):
-            inset = 0.0 if part.id == "F-SIDE" else fg.side_t
+        if part.id in ("F-SIDE", "F-DBL") or part.id.startswith("F-DWL"):
+            # борт ззовні, дублер на ньому, накладки під палички — на дублері
+            inset = {"F-SIDE": 0.0, "F-DBL": fg.side_t}.get(part.id, fg.side_t + fg.doubler_t)
 
             def mapping(v: Array, inset=inset, t=t) -> Array:  # noqa: ANN001
                 x = fg.x_of_s(v[:, 0])
                 y = 0.5 * fg.width(x) - inset - t + v[:, 2]
                 return np.column_stack([x, y, v[:, 1]])
 
-            kind = "side" if part.id == "F-SIDE" else "doubler"
+            kind = {"F-SIDE": "side", "F-DBL": "doubler"}.get(part.id, "pad")
         elif part.id in formers:
             fr = formers[part.id]
 
@@ -319,7 +320,7 @@ def _fuselage_bodies(asm: Assembly) -> list[Body]:
             kind = "plate"
         else:
             continue
-        mesh = _extrude(part, t, mapping, bent=kind in ("side", "doubler", "plate"))
+        mesh = _extrude(part, t, mapping, bent=kind in ("side", "doubler", "pad", "plate"))
         out += _pair(Body(part.id, part.id, kind, "fuselage", part.material, mesh), part.quantity)
     return out
 

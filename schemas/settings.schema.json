@@ -325,6 +325,12 @@
           "type": "number",
           "description": "центр штиря нижче верхнього краю борту, мм",
           "default": 7
+        },
+        "band_tension": {
+          "default": 15,
+          "description": "Сумарний натяг гумок кріплення крила на одній паличці, Н (≈ 3 офісні гумки).",
+          "exclusiveMinimum": 0,
+          "type": "number"
         }
       },
       "type": "object"

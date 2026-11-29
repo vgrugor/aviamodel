@@ -108,6 +108,8 @@ def build_fuselage_parts(project: Project, fg: FuselageGeometry) -> list[Part2D]
         )
     )
 
+    parts += _dowel_pads(project, fg, former_m, text_h)
+
     for i in range(len(fg.formers)):
         parts.append(_former(project, fg, i, former_m, text_h))
 
@@ -163,3 +165,48 @@ def _former(
     )
     warnings = () if label else (f"{fr.id}: напис не вміщується — не гравіюється",)
     return Part2D(fr.id, m.id, outline, label, _grain(m, along_x=True), warnings)
+
+
+PAD_LENGTH = 24.0
+"""Довжина накладки під паличку вздовж фюзеляжу, мм."""
+PAD_BELOW = 8.0
+"""На скільки накладка йде нижче отвору, мм."""
+PAD_RADIUS = 3.0
+
+
+def _dowel_pads(
+    project: Project, fg: FuselageGeometry, m: SheetMaterial, text_h: float
+) -> list[Part2D]:
+    """Накладки F-DWL навколо отворів під палички для гумок: зсередини на дублер, по дві на
+    паличку. Система — розгортка борту (s, z), як у борту й дублера. Врівень із верхнім краєм
+    борту, обрізані шпангоутами (із зазором) і днищем; отвір — як у борті."""
+    fs = project.settings.fuselage
+    cl = m.laser.fit_clearance
+    ft = _sheet(project, project.spec.fuselage.materials.former).thickness.measured
+    d = fs.dowel_diameter
+    out = []
+    for k, (xx, zz) in enumerate(fg.dowels, start=1):
+        sc = float(fg.s(xx))
+        x0, x1 = float(fg.x_of_s(sc - PAD_LENGTH / 2)), float(fg.x_of_s(sc + PAD_LENGTH / 2))
+        xs = np.linspace(x0, x1, 25)
+        # палуба/люк лежать на бортах зверху, днище — під ними: всередині вільно від краю до
+        # краю борту; накладка — врівень із верхнім краєм (саме туди гумки виривають паличку)
+        top = float(np.min(fg.top_edge(xs)))
+        bottom = max(zz - d / 2 - PAD_BELOW, float(np.max(fg.bottom(xs))))
+        pad = box(sc - PAD_LENGTH / 2, bottom, sc + PAD_LENGTH / 2, top)
+        for fr in fg.formers:  # не налазити на шпангоути
+            sf = float(fg.s(fr.x))
+            pad = pad.difference(box(sf - ft / 2 - 1.0, -1e5, sf + ft / 2 + 1.0, 1e5))
+        pieces = list(getattr(pad, "geoms", [pad]))
+        pad = next((g for g in pieces if g.contains(Point(sc, zz))), None)
+        if pad is None or pad.is_empty:
+            continue
+        pad = pad.buffer(-PAD_RADIUS).buffer(PAD_RADIUS)
+        pad = pad.difference(Point(sc, zz).buffer((d + cl) / 2, quad_segs=16))
+        if pad.is_empty or not pad.contains(Point(sc, zz).buffer((d + cl) / 2 + 1.0).exterior):
+            continue  # зовсім немає місця навколо отвору
+        pid = f"F-DWL{k}"
+        out.append(
+            Part2D(pid, m.id, pad, fit_label(pid, pad, min(text_h, 2.5)), _grain(m, True), (), 2)
+        )
+    return out

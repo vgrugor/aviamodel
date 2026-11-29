@@ -24,6 +24,8 @@ from ..config.models import SheetMaterial
 
 Array = NDArray[np.float64]
 _GRID = 2000
+DOWEL_MARGIN = 10.0
+"""Запас дублера за задньою паличкою, мм."""
 
 
 class FormerKind(StrEnum):
@@ -258,6 +260,9 @@ def build_fuselage(
     min_web = project.settings.parts.min_web
     # дублери від носа до ЗК крила; паз шпангоута ЗК має мати перемичку до краю дублера
     doubler_end = chord + former_t / 2 + 2 * min_web
+    # дублер охоплює й задню паличку під гумки (з запасом за отвором): борт XPS 3 мм сам
+    # не тримає паличку — зминається й виривається до верхнього краю
+    doubler_end = max(doubler_end, chord + fs.dowel_offset + fs.dowel_diameter / 2 + DOWEL_MARGIN)
 
     def wall(xx: float) -> float:
         return side_t + (doubler_t if xx <= doubler_end + 1e-9 else 0.0)

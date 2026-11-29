@@ -233,7 +233,7 @@ def fuselage_items(project: Project, fg: FuselageGeometry, parts: list[Part2D]) 
     formers = {f.id: f for f in fg.formers}
     for part in parts:
         a, b = _centroid(part)
-        if part.id in ("F-SIDE", "F-DBL"):
+        if part.id in ("F-SIDE", "F-DBL") or part.id.startswith("F-DWL"):
             x = float(fg.x_of_s(a))
             pos = (x, 0.0, b)
         elif part.id in formers:
@@ -369,6 +369,10 @@ def component_items(project: Project, fg: FuselageGeometry, tg: TailGeometry) ->
 # ------------------------------------------------------------ обтяжка, клей
 
 
+DOWEL_TAPE_LENGTH = 60.0
+"""Довжина смуги скотчу через отвір під паличку, мм."""
+
+
 def covering_and_glue(
     project: Project,
     wing: WingGeometry,
@@ -427,6 +431,14 @@ def covering_and_glue(
         items.append(
             MassItem("COVER-FUS", "covering", area_f * g_per_mm2, (x, 0.0, side.outline.centroid.y))
         )
+    if foam:
+        # другий шар скотчу на бортах біля паличок під гумки: смуга вздовж фюзеляжу через
+        # отвір (dowel-reinforcement/02)
+        strip = DOWEL_TAPE_LENGTH * project.settings.tape.width
+        for x, z in fg.dowels:
+            items.append(
+                MassItem(f"COVER-DOWEL@{x:.0f}", "covering", 2 * strip * g_per_mm2, (x, 0.0, z))
+            )
 
     wood_m = sum(i.mass for i in wood)
     if wood_m > 0:

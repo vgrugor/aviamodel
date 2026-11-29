@@ -32,6 +32,7 @@ from .parts2d import (
     make_tab_sample,
 )
 from .sizing import run_sizing
+from .structure.dowels import check_dowels, dowel_warnings
 
 
 def _report(issues: list[Issue]) -> int:
@@ -151,6 +152,8 @@ def _design(args: argparse.Namespace) -> int:
     min_web = project.settings.parts.min_web
     for part in asm.parts():
         warnings += part.warnings
+    dowels = check_dowels(result.project, asm.fuselage, asm.fuselage_parts)
+    warnings += dowel_warnings(dowels, result.project.settings.fuselage.band_tension)
     # розкладка: усе разом за матеріалом або окремо за групами складання (grouped-nesting)
     group_by = project.settings.nesting.group_by
     if group_by == "auto":
@@ -256,7 +259,18 @@ def _design(args: argparse.Namespace) -> int:
         print(f"    тяга {rod.id}: {rod.length:.0f} мм")
     report = write_report(
         out,
-        ReportData(result, sheets, plan, items, collisions, titles, warnings, n_split, calib),
+        ReportData(
+            result,
+            sheets,
+            plan,
+            items,
+            collisions,
+            titles,
+            warnings,
+            n_split,
+            calib,
+            tuple(dowels),
+        ),
     )
     print(f"  звіт: {report}")
     for warning in dict.fromkeys(warnings):

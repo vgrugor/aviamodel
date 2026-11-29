@@ -69,6 +69,8 @@ class FuselageSettings(Strict):
     dowel_diameter: Positive
     dowel_offset: Positive
     dowel_drop: Positive
+    band_tension: Positive = 15.0
+    """Сумарний натяг гумок кріплення крила на одній паличці, Н (≈ 3 офісні гумки)."""
 
 
 class ThicknessRule(Strict):
