@@ -54,6 +54,8 @@ class Comparison:
     predicted: float
     measured: float
     unit: str
+    stage: str = ""
+    """Етап калібрування: comb, beam, weighed, assemblies, model, flight (для інтерфейсу)."""
 
     @property
     def error(self) -> float:
@@ -67,6 +69,7 @@ class Adjustment:
     before: float
     after: float
     source: str
+    stage: str = ""
 
 
 @dataclass(frozen=True)
@@ -104,15 +107,19 @@ def calibrate(project: Project, before: SizingResult) -> tuple[Project, Calibrat
         if c.best_clearance is not None and c.best_clearance != laser.fit_clearance:
             adj.append(
                 Adjustment(
-                    f"{m.id}: fit_clearance, мм", laser.fit_clearance, c.best_clearance, "гребінка"
+                    f"{m.id}: fit_clearance, мм",
+                    laser.fit_clearance,
+                    c.best_clearance,
+                    "гребінка",
+                    "comb",
                 )
             )
             laser = laser.model_copy(update={"fit_clearance": c.best_clearance})
         if c.tab_width is not None:
-            comps.append(Comparison(f"{m.id}: шип-зразок", TAB_WIDTH, c.tab_width, "мм"))
+            comps.append(Comparison(f"{m.id}: шип-зразок", TAB_WIDTH, c.tab_width, "мм", "comb"))
             kerf = max(0.0, laser.kerf + (TAB_WIDTH - c.tab_width))
             if abs(kerf - laser.kerf) > 1e-9:
-                adj.append(Adjustment(f"{m.id}: kerf, мм", laser.kerf, kerf, "шип-зразок"))
+                adj.append(Adjustment(f"{m.id}: kerf, мм", laser.kerf, kerf, "шип-зразок", "comb"))
                 laser = laser.model_copy(update={"kerf": kerf})
         materials[m.id] = m.model_copy(update={"laser": laser})
 
@@ -135,7 +142,9 @@ def calibrate(project: Project, before: SizingResult) -> tuple[Project, Calibrat
             predicted = sum(m * p.quantity for m, p in zip(per_piece, chosen, strict=True))
         else:  # частина копій: середня деталь × кількість
             predicted = sum(per_piece) / len(per_piece) * w.count
-        comps.append(Comparison(f"деталі {', '.join(w.parts)} ×{w.count}", predicted, w.mass, "г"))
+        comps.append(
+            Comparison(f"деталі {', '.join(w.parts)} ×{w.count}", predicted, w.mass, "г", "weighed")
+        )
         if len(mats) == 1:
             acc = by_material.setdefault(mats.pop(), [0.0, 0.0])
             acc[0] += w.mass
@@ -148,7 +157,9 @@ def calibrate(project: Project, before: SizingResult) -> tuple[Project, Calibrat
         ratio = meas / pred
         ratios[mid] = ratio
         adj.append(
-            Adjustment(f"{mid}: густина, кг/м³", m.density, m.density * ratio, "зважені деталі")
+            Adjustment(
+                f"{mid}: густина, кг/м³", m.density, m.density * ratio, "зважені деталі", "weighed"
+            )
         )
         materials[mid] = m.model_copy(update={"density": m.density * ratio})
 
@@ -169,13 +180,17 @@ def calibrate(project: Project, before: SizingResult) -> tuple[Project, Calibrat
     for a in cal.assemblies:
         wood = wood_mass(set(a.groups))
         predicted = wood_mass(set(a.groups), calibrated=False) * (1 + build.glue_factor)
-        comps.append(Comparison(f"вузол «{a.name}» (без обтяжки)", predicted, a.mass, "г"))
+        comps.append(
+            Comparison(f"вузол «{a.name}» (без обтяжки)", predicted, a.mass, "г", "assemblies")
+        )
         glue_meas += a.mass
         glue_pred += wood
     glue = build.glue_factor
     if glue_pred > 0:
         glue = max(0.0, glue_meas / glue_pred - 1)
-        adj.append(Adjustment("частка клею", build.glue_factor, glue, "зважені вузли"))
+        adj.append(
+            Adjustment("частка клею", build.glue_factor, glue, "зважені вузли", "assemblies")
+        )
 
     # ---- готова модель → обтяжка; ЦТ — порівняння
     covering = build.covering_g_per_dm2
@@ -183,11 +198,15 @@ def calibrate(project: Project, before: SizingResult) -> tuple[Project, Calibrat
         pred_no_ballast = st.balance.mass - st.balance.ballast
         comps.append(
             Comparison(
-                "модель без баласту", pred_no_ballast, cal.model.mass - cal.model.ballast, "г"
+                "модель без баласту",
+                pred_no_ballast,
+                cal.model.mass - cal.model.ballast,
+                "г",
+                "model",
             )
         )
         if cal.model.ballast or st.balance.ballast:
-            comps.append(Comparison("баласт", st.balance.ballast, cal.model.ballast, "г"))
+            comps.append(Comparison("баласт", st.balance.ballast, cal.model.ballast, "г", "model"))
         wood = wood_mass({"wing", "fuselage", "tail"})
         cover_mass = sum(i.mass for i in items if i.group == "covering")
         comp_mass = sum(i.mass for i in items if i.group == "components")
@@ -195,11 +214,15 @@ def calibrate(project: Project, before: SizingResult) -> tuple[Project, Calibrat
             area_dm2 = cover_mass / covering
             rest = cal.model.mass - cal.model.ballast - wood * (1 + glue) - comp_mass
             new_cov = max(0.0, rest / area_dm2)
-            adj.append(Adjustment("обтяжка, г/дм²", covering, new_cov, "маса готової моделі"))
+            adj.append(
+                Adjustment("обтяжка, г/дм²", covering, new_cov, "маса готової моделі", "model")
+            )
             covering = new_cov
         if cal.model.cg_x is not None:
             comps.append(
-                Comparison("ЦТ готової моделі, x", float(st.balance.cg[0]), cal.model.cg_x, "мм")
+                Comparison(
+                    "ЦТ готової моделі, x", float(st.balance.cg[0]), cal.model.cg_x, "мм", "model"
+                )
             )
     if glue != build.glue_factor or covering != build.covering_g_per_dm2:
         settings = settings.model_copy(
@@ -230,8 +253,8 @@ def calibrate(project: Project, before: SizingResult) -> tuple[Project, Calibrat
         if found:
             old = settings.structure.compressive_strength.get("foam", 0.0)
             new = sum(found) / len(found)
-            comps.append(Comparison("міцність піни на стиск", old, new, "МПа"))
-            adj.append(Adjustment("міцність піни на стиск, МПа", old, new, "тест балки"))
+            comps.append(Comparison("міцність піни на стиск", old, new, "МПа", "beam"))
+            adj.append(Adjustment("міцність піни на стиск, МПа", old, new, "тест балки", "beam"))
             strength = {**settings.structure.compressive_strength, "foam": new}
             settings = settings.model_copy(
                 update={
@@ -245,10 +268,16 @@ def calibrate(project: Project, before: SizingResult) -> tuple[Project, Calibrat
     if cal.flight is not None:
         mac = st.aero.wing.mac
         x_pred = float(st.balance.cg[0])
-        comps.append(Comparison("ЦТ після польотів, x", x_pred, cal.flight.cg_x, "мм"))
+        comps.append(Comparison("ЦТ після польотів, x", x_pred, cal.flight.cg_x, "мм", "flight"))
         bias = settings.aero.np_bias - (cal.flight.cg_x - x_pred) / mac
         adj.append(
-            Adjustment("поправка NP (частка САХ)", settings.aero.np_bias, bias, "ЦТ після польотів")
+            Adjustment(
+                "поправка NP (частка САХ)",
+                settings.aero.np_bias,
+                bias,
+                "ЦТ після польотів",
+                "flight",
+            )
         )
         settings = settings.model_copy(
             update={"aero": settings.aero.model_copy(update={"np_bias": bias})}
@@ -260,3 +289,40 @@ def calibrate(project: Project, before: SizingResult) -> tuple[Project, Calibrat
 
     new = replace(project, materials=materials, settings=settings)
     return new, CalibrationReport(tuple(comps), tuple(adj), tuple(notes))
+
+
+GROUP_BY_PREFIX = {"W": "wing", "F": "fuselage", "T": "tail"}
+
+
+def predictions(project: Project, before: SizingResult) -> dict:
+    """Прогноз до калібрування — для порівняння з вагами в інтерфейсі (``out/parts.json``).
+
+    ``parts`` — кожна листова деталь: id, матеріал, кількість, маса однієї копії, г (як у
+    моделі мас), група; ``assemblies`` — маса вузлів крила, фюзеляжу й оперення без
+    обтяжки, з клеєм (як прогноз для ``assemblies`` у калібруванні)."""
+    from .mass.model import _sheet_mass
+
+    st = before.state
+    out_parts = []
+    for p in st.assembly.parts():
+        m = project.materials[p.material]
+        one = (
+            _sheet_mass(project, p) / p.quantity
+            if isinstance(m, SheetMaterial) and p.quantity
+            else None
+        )
+        out_parts.append(
+            {
+                "id": p.id,
+                "material": p.material,
+                "quantity": p.quantity,
+                "mass": one,
+                "group": GROUP_BY_PREFIX.get(p.id[:1], "other"),
+            }
+        )
+    glue = project.settings.build.glue_factor
+    groups = {
+        g: sum(i.mass for i in st.balance.items if i.group == g) * (1 + glue)
+        for g in ("wing", "fuselage", "tail")
+    }
+    return {"parts": out_parts, "assemblies": groups, "glue_factor": glue}

@@ -105,6 +105,28 @@ const SECTIONS = [
   { id: "components", title: "Компоненти", parts: [["project", ["components"]], ["components", []]] },
   { id: "materials", title: "Матеріали", parts: [["materials", []]] },
   { id: "advanced", title: "Додатково", parts: [["settings", []]], collapsed: true },
+  // калібрування — за порядком збирання; поля зі схеми calibration
+  { id: "cal-comb", group: "cal", title: "Лазер (гребінка)", field: "comb", help: [
+    "Виріжте гребінки з кожного листового матеріалу (avia comb … — DXF у out/comb/).",
+    "Вставте шип-зразок у пази гребінки: best_clearance — підпис паза, де шип сидить щільно, без зусилля й без люфту.",
+    "Штангенциркулем виміряйте ширину шипа-зразка (номінал 10.00 мм) → tab_width: програма уточнить пропил (kerf)."] },
+  { id: "cal-beam_tests", group: "cal", title: "Матеріал XPS (тест балки)", field: "beam_tests", help: [
+    "Виріжте смугу з підкладки обшивки (напр. 200 × 30 мм) і обклейте скотчем одну сторону — як обшивку.",
+    "Покладіть скотчем донизу на дві опори (span — відстань між ними, width — ширина смуги) і навантажуйте посередині до зламу.",
+    "Вантаж у грамах, при якому зламалась, → load. Уточнює міцність піни на стиск."] },
+  { id: "cal-weighed", group: "cal", title: "Деталі (вага)", field: "weighed", help: [
+    "Зважте вирізані деталі до клею й скотчу (ваги з кроком 0.1 г). Найточніше — усі копії однакових деталей разом.",
+    "parts — id деталей, як у bom.csv (можна шаблон, напр. W-R0*); count — скільки штук на вагах; mass — грами.",
+    "Уточнює густину матеріалу (деталі одного матеріалу)."] },
+  { id: "cal-assemblies", group: "cal", title: "Вузли (вага)", field: "assemblies", help: [
+    "Зважте склеєний вузол до обклеювання скотчем: крило, фюзеляж, оперення (groups — які частини на вагах).",
+    "Уточнює частку клею."] },
+  { id: "cal-model", group: "cal", title: "Готова модель", field: "model", help: [
+    "Зважте готову модель з баластом (mass) і окремо баласт (ballast).",
+    "ЦТ на пальцях — мм від передньої кромки кореня крила назад (cg_x). Уточнює масу скотчу; ЦТ — порівняння з прогнозом."] },
+  { id: "cal-flight", group: "cal", title: "Політ", field: "flight", help: [
+    "Після підгонки польотами виміряйте ЦТ, з яким модель летить як задумано (cg_x, мм від ПК кореня).",
+    "Уточнює нейтральну точку — наступні моделі балансуватимуться точніше."] },
 ];
 const VIEWS = [
   { id: "report", title: "Звіт" },
@@ -183,6 +205,7 @@ function describe(file, sch) {
 }
 // Посилання на матеріали й компоненти — випадні списки з наявних.
 function refKind(file, path) {
+  if (file === "calibration") return path[path.length - 1] === "material" ? "material" : null;
   if (file !== "project") return null;
   if (path.includes("materials")) return "material";
   if (path[0] === "components") return "component";
@@ -420,6 +443,137 @@ function arrayField(ctx, sch, path, label, outer) {
   return box;
 }
 
+// ---------------------------------------------------------------- гребінки й порівняння
+const STAGE_OF = { comb: "comb", beam_tests: "beam", weighed: "weighed", assemblies: "assemblies", model: "model", flight: "flight" };
+function combPanel() {
+  const box = h("div", {}, h("h3", {}, "Гребінки"));
+  const btn = h("button", { class: "primary", onclick: async () => {
+    if (isDirty()) { if (S.issues.length) return; await save(); }
+    btn.disabled = true; btn.textContent = "Генерую…";
+    const r = await fetch("/api/comb", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    const body = await r.json();
+    S.combs = body.files || [];
+    S.combMsg = r.ok ? null : body.lines.join("\n");
+    S.stamp = Date.now();
+    render();
+  } }, S.combs?.length ? "Згенерувати гребінки знову" : "Згенерувати гребінки");
+  btn.disabled = S.issues.length > 0;
+  box.append(h("div", { class: "ctl" }, btn, h("span", { class: "hint" }, "по гребінці й шипу-зразку на кожен листовий матеріал → out/comb/")));
+  if (S.combMsg) box.append(h("pre", { class: "log" }, S.combMsg));
+  if (S.combs?.length) {
+    box.append(h("div", { class: "sheets" }, S.combs.map((n) => h("div", { class: "sheet" },
+      h("img", { src: `/api/comb/${encodeURIComponent(n)}.svg?t=${S.stamp}`, alt: n, loading: "lazy" }),
+      h("div", {}, h("a", { href: `/out/comb/${encodeURIComponent(n)}`, download: n }, n))))));
+  }
+  return box;
+}
+function calCompare(field) {
+  const stage = STAGE_OF[field];
+  const cal = S.summary?.calibration;
+  const box = h("div", {});
+  if (!cal) {
+    if (S.data.calibration?.[field] && (Array.isArray(S.data.calibration[field]) ? S.data.calibration[field].length : true))
+      box.append(h("p", { class: "hint" }, "Прогноз / факт з'явиться після «Згенерувати»."));
+    return box;
+  }
+  const comps = cal.comparisons.filter((c) => c.stage === stage && stage !== "weighed"); // зважування — у своїй таблиці
+  const adjs = cal.adjustments.filter((a) => a.stage === stage);
+  if (!comps.length && !adjs.length) return box;
+  box.append(h("h3", {}, "Прогноз / факт (за останньою генерацією)"));
+  if (comps.length) {
+    const t = h("table", { class: "grid" }, h("tr", {}, ["що", "прогноз", "факт", "похибка"].map((x) => h("th", {}, x))));
+    for (const c of comps) {
+      const d = c.unit === "МПа" || c.unit === "мм" && Math.abs(c.measured) < 20 ? 2 : 1;
+      t.append(h("tr", {}, h("td", {}, c.item), h("td", {}, `${fmt(c.predicted, d)} ${c.unit}`), h("td", {}, `${fmt(c.measured, d)} ${c.unit}`),
+        h("td", { class: Math.abs(c.error) > 0.15 ? "bad" : "" }, `${c.error > 0 ? "+" : ""}${(c.error * 100).toFixed(0)}%`)));
+    }
+    box.append(t);
+  }
+  if (adjs.length) {
+    box.append(h("p", { class: "hint" }, "Уточнено (діє під час розрахунку; materials.yaml і settings.yaml не змінюються):"),
+      h("ul", {}, adjs.map((a) => h("li", {}, `${a.parameter}: ${+a.before.toPrecision(4)} → ${+a.after.toPrecision(4)} (${a.source})`))));
+  }
+  return box;
+}
+
+// ---------------------------------------------------------------- зважування деталей
+// шаблон fnmatch (як у calibration._match): * — будь-що, ? — один символ
+const fnre = (pat) => new RegExp("^" + String(pat).replace(/[.+^${}()|\\[\]]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$");
+function matchParts(patterns) {
+  const res = (patterns || []).map(fnre);
+  return (S.parts?.parts || []).filter((p) => res.some((r) => r.test(p.id) || r.test(p.id.split(".")[0])));
+}
+// прогноз — як у calibration.calibrate: усі копії → сума; частина → середня деталь × кількість
+function predictWeighing(w) {
+  const ch = matchParts(w.parts);
+  if (!ch.length) return null;
+  const total = ch.reduce((a, p) => a + p.quantity, 0);
+  return w.count === total ? ch.reduce((a, p) => a + p.mass * p.quantity, 0)
+    : (ch.reduce((a, p) => a + p.mass, 0) / ch.length) * (w.count || 1);
+}
+const fmt = (v, d = 1) => (v == null || Number.isNaN(v) ? "—" : Number(v).toFixed(d));
+function weighPanel(ctx) {
+  const box = h("div", {});
+  const list = S.data.calibration?.weighed || [];
+  S.pick = S.pick || new Set();
+  if (!S.parts) {
+    box.append(h("p", { class: "muted" }, "Згенеруйте проєкт — тоді тут з'явиться список деталей із прогнозованою масою для вибору."));
+  } else {
+    const byMat = {};
+    for (const p of S.parts.parts) (byMat[p.material] = byMat[p.material] || []).push(p);
+    const totals = h("span", { class: "muted" });
+    const massIn = h("input", { type: "number", step: "any", min: "0", placeholder: "г" });
+    const addBtn = h("button", { class: "primary" }, "Додати зважування");
+    const chosen = () => S.parts.parts.filter((p) => S.pick.has(p.id));
+    const refresh = () => {
+      const ch = chosen();
+      const n = ch.reduce((a, p) => a + p.quantity, 0);
+      const m = ch.reduce((a, p) => a + p.mass * p.quantity, 0);
+      const mats = new Set(ch.map((p) => p.material));
+      totals.textContent = ch.length ? `вибрано: ${ch.length} дет., ${n} шт. — прогноз ${fmt(m, 2)} г` + (mats.size > 1 ? " (різні матеріали — густину не уточнить)" : "") : "нічого не вибрано";
+      addBtn.disabled = !ch.length || !(Number(massIn.value) > 0);
+    };
+    massIn.addEventListener("input", refresh);
+    addBtn.addEventListener("click", () => {
+      const ch = chosen();
+      const w = { parts: ch.map((p) => p.id).sort(), count: ch.reduce((a, p) => a + p.quantity, 0), mass: Number(massIn.value) };
+      S.pick = new Set();
+      changed(ctx, ["weighed"], [...clone(list), w], { rerender: true });
+    });
+    box.append(h("h3", {}, "Вибір деталей"), h("p", { class: "hint" }, "Позначте деталі, що лежать на вагах (усі копії), і впишіть масу з ваг. Найкраще — деталі одного матеріалу."));
+    for (const [mat, parts] of Object.entries(byMat)) {
+      const t = h("table", { class: "grid" }, h("tr", {}, h("th"), h("th", {}, "деталь"), h("th", {}, "шт"), h("th", {}, "1 шт, г"), h("th", {}, "усі, г")));
+      for (const p of parts) {
+        const cb = h("input", { type: "checkbox", checked: S.pick.has(p.id) ? true : null,
+          onchange: (e) => { e.target.checked ? S.pick.add(p.id) : S.pick.delete(p.id); refresh(); } });
+        t.append(h("tr", {}, h("td", {}, cb), h("td", {}, p.id), h("td", {}, `×${p.quantity}`), h("td", {}, fmt(p.mass, 2)), h("td", {}, fmt(p.mass * p.quantity, 2))));
+      }
+      const all = h("button", { onclick: () => { parts.forEach((p) => S.pick.add(p.id)); render(); } }, "усі");
+      box.append(h("details", { "data-group": "pick-" + mat }, h("summary", {}, `${mat} — ${parts.length} дет.`), h("div", { class: "ctl" }, all), t));
+    }
+    box.append(h("div", { class: "ctl", style: "margin:10px 0" }, totals, massIn, addBtn));
+    refresh();
+  }
+  // уже внесені зважування
+  box.append(h("h3", {}, "Внесені зважування"));
+  if (!list.length) box.append(h("p", { class: "muted" }, "Ще немає."));
+  else {
+    const t = h("table", { class: "grid" }, h("tr", {}, ["деталі", "шт", "факт, г", "прогноз, г", "похибка", ""].map((x) => h("th", {}, x))));
+    list.forEach((w, i) => {
+      const pred = S.parts ? predictWeighing(w) : null;
+      const err = pred != null && w.mass ? (pred - w.mass) / w.mass : null;
+      t.append(h("tr", {}, h("td", {}, (w.parts || []).join(", ")), h("td", {}, w.count ?? 1), h("td", {}, fmt(w.mass, 2)),
+        h("td", {}, pred == null ? (S.parts ? "деталей не знайдено" : "—") : fmt(pred, 2)),
+        h("td", { class: err != null && Math.abs(err) > 0.15 ? "bad" : "" }, err == null ? "—" : `${err > 0 ? "+" : ""}${(err * 100).toFixed(0)}%`),
+        h("td", {}, h("button", { class: "del", onclick: () => changed(ctx, ["weighed"], list.filter((_, j) => j !== i), { rerender: true }) }, "✕"))));
+    });
+    box.append(t, h("p", { class: "hint" }, "Похибка — (прогноз − факт) / факт, прогноз до калібрування. Після «Згенерувати» густина матеріалу уточнюється."));
+  }
+  box.append(h("details", { "data-group": "weighed-raw" }, h("summary", {}, "Редагувати вручну (id, шаблони на кшталт W-R0*)"),
+    field(ctx, S.schema.calibration.properties.weighed, ["weighed"], "weighed")));
+  return box;
+}
+
 // ---------------------------------------------------------------- розділи
 function ctxFor(file) {
   const ctx = { file, settings: file === "settings" };
@@ -464,7 +618,17 @@ function render() {
   const sec = SECTIONS.find((s) => s.id === current) || SECTIONS[0];
   const scroll = window.scrollY;
   const card = h("div", { class: "card" }, h("h2", {}, sec.title));
-  for (const [file, path, only] of sec.parts) {
+  if (sec.field) {
+    // етап калібрування: інструкція й поле файлу calibration.yaml (масив або необовʼязковий обʼєкт)
+    const ctx = ctxFor("calibration");
+    card.append(h("ol", { class: "hint" }, sec.help.map((t) => h("li", {}, t))));
+    if (sec.field === "comb") card.append(combPanel());
+    if (sec.field === "weighed") card.append(weighPanel(ctx));
+    else card.append(field(ctx, S.schema.calibration.properties[sec.field], [sec.field], sec.field));
+    card.append(calCompare(sec.field));
+    card.append(h("p", { class: "hint" }, "Виміри зберігаються в calibration.yaml. Уточнення діють під час розрахунку — materials.yaml і settings.yaml не змінюються."));
+  }
+  for (const [file, path, only] of sec.parts || []) {
     if (sec.parts.length > 1) card.append(h("h3", {}, path.length ? path.join(".") : (S.files[file] || file)));
     const ctx = ctxFor(file);
     const sch = path.length ? res(file, path.reduce((s, k) => res(file, s).properties[k], S.schema[file])) : S.schema[file];
@@ -501,6 +665,7 @@ function sectionOf(issue) {
   if (issue.file === "materials") return "materials";
   if (issue.file === "components") return "components";
   if (issue.file === "settings") return "advanced";
+  if (issue.file === "calibration") return "cal-" + (p.match(/^[a-z_]+/) || ["comb"])[0];
   for (const id of ["wing", "fuselage", "tail", "components"]) if (p === id || p.startsWith(id + ".") || p.startsWith(id + "[")) return id;
   const m = (issue.message || "").match(/\b(wing|fuselage|tail|components)\./);
   return m ? m[1] : "model";
@@ -594,12 +759,16 @@ function startPolling() {
 }
 async function refreshOutputs() {
   const project = await (await fetch("/api/project")).json();
-  S.outputs = project.outputs; S.sheets = project.sheets; S.stamp = Date.now();
+  S.outputs = project.outputs; S.sheets = project.sheets; S.combs = project.combs; S.stamp = Date.now();
+  S.parts = null;
+  if (S.outputs.includes("parts.json")) {
+    try { S.parts = await (await fetch(`/out/parts.json?t=${S.stamp}`)).json(); } catch { S.parts = null; }
+  }
   S.summary = null;
   if (S.outputs.includes("summary.json")) {
     try { S.summary = await (await fetch(`/out/summary.json?t=${S.stamp}`)).json(); } catch { S.summary = null; }
   }
-  if (isView(current)) renderView();
+  if (isView(current) || current.startsWith("cal-")) render();
 }
 function showGen() {
   const el = document.getElementById("gen");
@@ -631,6 +800,8 @@ function showGen() {
       h("span", {}, c.ok ? "✅" : "❌"), h("span", {}, c.title),
       h("span", { class: "v", title: `норма ${c.range} ${c.unit}` }, c.key === "spar" ? (c.ok ? "проходить" : "не проходить") : `${+c.value.toPrecision(3)}`)))));
     parts.push(h("p", { class: "muted" }, `маса ${sm.mass.toFixed(0)} г, баласт ${sm.ballast.toFixed(1)} г, якість ${sm.l_over_d.toFixed(1)}`));
+    const nAdj = sm.calibration?.adjustments?.length || 0;
+    if (nAdj) parts.push(h("p", { class: "muted" }, `калібрування: ${nAdj} уточнень — див. розділи «Калібрування»`));
     if (sm.collisions.length) parts.push(h("p", { class: "bad" }, `колізій: ${sm.collisions.length}`));
     if (sm.suggestions.length) parts.push(h("details", {}, h("summary", {}, `Поради (${sm.suggestions.length})`), h("ul", {}, sm.suggestions.map((x) => h("li", {}, x)))));
     if (sm.warnings.length) parts.push(h("details", {}, h("summary", {}, `Попередження (${sm.warnings.length})`), h("ul", {}, sm.warnings.map((x) => h("li", {}, x)))));
@@ -675,18 +846,19 @@ async function load() {
     fetch("/api/project").then((r) => r.json()), fetch("/api/schema").then((r) => r.json())]);
   S.schema = schema;
   S.files = project.files;
-  S.outputs = project.outputs; S.sheets = project.sheets;
+  S.outputs = project.outputs; S.sheets = project.sheets; S.combs = project.combs;
   document.body.append(h("datalist", { id: "airfoils" }, (project.airfoils || []).map((a) => h("option", { value: a }))));
   S.data = {};
-  for (const k of ["project", "materials", "components", "settings"]) S.data[k] = project.data[k] ?? (k === "settings" ? {} : k === "components" ? { components: [] } : {});
+  for (const k of ["project", "materials", "components", "settings", "calibration"]) S.data[k] = project.data[k] ?? (k === "components" ? { components: [] } : {});
   S.original = clone(S.data);
   S.issues = project.issues;
   document.title = `${project.name} — Avia`;
   document.getElementById("name").textContent = project.name;
   document.getElementById("dir").textContent = project.dir;
   const link = (s) => `<a href="#${s.id}" data-id="${s.id}"><span>${esc(s.title)}</span><span class="cnt"></span></a>`;
-  document.getElementById("nav").innerHTML = '<div class="group">Параметри</div>' + SECTIONS.map(link).join("") +
-    '<div class="group">Результати</div>' + VIEWS.map(link).join("");
+  document.getElementById("nav").innerHTML = '<div class="group">Параметри</div>' + SECTIONS.filter((s) => !s.group).map(link).join("") +
+    '<div class="group">Результати</div>' + VIEWS.map(link).join("") +
+    '<div class="group">Калібрування</div>' + SECTIONS.filter((s) => s.group === "cal").map(link).join("");
   document.querySelectorAll("nav a").forEach((a) => a.addEventListener("click", (e) => {
     e.preventDefault(); current = a.dataset.id; history.replaceState(null, "", "#" + current); render();
   }));

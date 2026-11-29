@@ -18,7 +18,9 @@ STYLE = {
 }
 
 
-def dxf_to_svg(path: Path) -> str:
+def dxf_to_svg(path: Path, fit_parts: bool = False) -> str:
+    """``fit_parts`` — масштаб по деталях (різ і гравіювання), а не по всій зоні листа:
+    для гребінок, що займають малу частину зони."""
     doc = ezdxf.readfile(path)
     paths: list[str] = []
     xs: list[float] = []
@@ -29,8 +31,9 @@ def dxf_to_svg(path: Path) -> str:
         pts = [(p[0], p[1]) for p in e.get_points("xy")]
         if not pts:
             continue
-        xs += [p[0] for p in pts]
-        ys += [p[1] for p in pts]
+        if not (fit_parts and e.dxf.layer == "SHEET"):
+            xs += [p[0] for p in pts]
+            ys += [p[1] for p in pts]
         d = "M" + " L".join(f"{x:.2f},{-y:.2f}" for x, y in pts) + (" Z" if e.closed else "")
         style = STYLE.get(e.dxf.layer, 'stroke="#888"')
         paths.append(f'<path d="{d}" {style} fill="none" vector-effect="non-scaling-stroke"/>')

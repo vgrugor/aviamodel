@@ -278,6 +278,20 @@ def _check_references(
         raise ConfigError(issues)
 
 
+def _calibration_refs(
+    calibration: CalibrationFile, materials: dict[str, Material], file: str
+) -> list[Issue]:
+    """Матеріали гребінок і тестів балки мають існувати в materials."""
+    issues = []
+    for key, items in (("comb", calibration.comb), ("beam_tests", calibration.beam_tests)):
+        for i, item in enumerate(items):
+            if item.material not in materials:
+                issues.append(
+                    Issue(file, f"{key}[{i}].material", f"матеріал '{item.material}' не знайдено")
+                )
+    return issues
+
+
 def load_project(path: str | Path) -> Project:
     """Завантажити project.yaml і всі файли, на які він посилається."""
     path = Path(path)
@@ -291,11 +305,7 @@ def load_project(path: str | Path) -> Project:
     if spec.files.calibration and (base / spec.files.calibration).is_file():
         cpath = base / spec.files.calibration
         calibration = _validate(CalibrationFile, _read_yaml(cpath), str(cpath))
-        issues = [
-            Issue(str(cpath), f"comb[{i}].material", f"матеріал '{c.material}' не знайдено")
-            for i, c in enumerate(calibration.comb)
-            if c.material not in materials
-        ]
+        issues = _calibration_refs(calibration, materials, str(cpath))
         if issues:
             raise ConfigError(issues)
     return Project(spec, settings, materials, components, base, calibration)
@@ -343,5 +353,7 @@ def validate_data(data: dict[str, Any]) -> list[Issue]:
         except ConfigError as e:
             issues.extend(e.issues)
     if data.get("calibration"):
-        check(CalibrationFile, data["calibration"], "calibration")
+        cal = check(CalibrationFile, data["calibration"], "calibration")
+        if cal is not None and materials is not None:
+            issues.extend(_calibration_refs(cal, materials, "calibration"))
     return issues

@@ -14,7 +14,9 @@
   зберігаються, ``ui.yamlio``); з помилками нічого не записується;
 - ``POST /api/generate`` — зберегти й запустити ``avia design`` у фоні (``ui.jobs``);
   одночасно один запуск (інакше 409); ``GET /api/job?since=N`` — стан і нові рядки виводу;
-- ``GET /api/sheet/<файл>.svg`` — попередній перегляд листа DXF;
+- ``GET /api/sheet/<файл>.svg``, ``/api/comb/<файл>.svg`` — попередній перегляд DXF листа
+  чи гребінки;
+- ``POST /api/comb`` — калібрувальні гребінки (як ``avia comb``) в ``out/comb/``;
 - ``POST /api/open-out`` — відкрити теку ``out/`` у файловому менеджері;
 - ``GET /api/templates``, ``POST /api/new`` — новий проєкт із шаблону (``avia.templates``);
   сервер перемикається на нього (не під час генерації).
@@ -92,10 +94,18 @@ class Workspace:
             issues = [{"file": "", "path": "", "message": str(e)}]
         outputs = [
             name
-            for name in ("report.html", "viewer.html", "bom.csv", "model.glb", "summary.json")
+            for name in (
+                "report.html",
+                "viewer.html",
+                "bom.csv",
+                "model.glb",
+                "summary.json",
+                "parts.json",
+            )
             if (self.out / name).is_file()
         ]
         sheets = sorted(p.name for p in (self.out / "sheets").glob("*.dxf"))
+        combs = sorted(p.name for p in (self.out / "comb").glob("*.dxf"))
         from ..airfoil import AirfoilLibrary
 
         afdir = ((data["project"] or {}).get("files") or {}).get("airfoils", "airfoils")
@@ -109,6 +119,7 @@ class Workspace:
             "issues": issues,
             "outputs": outputs,
             "sheets": sheets,
+            "combs": combs,
             "airfoils": airfoils,
         }
 
@@ -121,7 +132,7 @@ class Workspace:
             return [], [{"file": i.file, "path": i.path, "message": i.message} for i in issues]
         paths = self.file_paths()
         written = []
-        for key in ("project", "materials", "components", "settings"):
+        for key in ("project", "materials", "components", "settings", "calibration"):
             if key not in data:
                 continue
             path = paths.get(key)
@@ -132,8 +143,8 @@ class Workspace:
                         {"file": key, "path": "", "message": f"файл {key} вимкнено в files:"}
                     ]
                 continue
-            if key == "settings" and not value and not path.is_file():
-                continue  # нічого не перевизначено — файл не потрібен
+            if key in ("settings", "calibration") and not value and not path.is_file():
+                continue  # нічого не перевизначено / не виміряно — файл не потрібен
             if save_yaml(path, value):
                 written.append(str(path.relative_to(self.base)))
         return written, []
@@ -196,13 +207,16 @@ def make_server(base: Path, port: int = 0) -> ThreadingHTTPServer:
                 since = int((parse_qs(url.query).get("since") or ["0"])[0] or 0)
                 self._json(job.snapshot(max(0, since)))
                 return
-            if path.startswith("/api/sheet/") and path.endswith(".svg"):
-                name = path[len("/api/sheet/") : -len(".svg")]
-                target = ws.out_file(f"sheets/{name}")
+            kind = next((k for k in ("sheet", "comb") if path.startswith(f"/api/{k}/")), None)
+            if kind and path.endswith(".svg"):
+                name = path[len(f"/api/{kind}/") : -len(".svg")]
+                folder = "sheets" if kind == "sheet" else "comb"
+                target = ws.out_file(f"{folder}/{name}")
                 if target is None or "/" in name or target.suffix.lower() != ".dxf":
                     self._send(HTTPStatus.NOT_FOUND, b"not found", "text/plain")
                     return
-                self._send(HTTPStatus.OK, dxf_to_svg(target).encode(), "image/svg+xml")
+                svg = dxf_to_svg(target, fit_parts=kind == "comb")
+                self._send(HTTPStatus.OK, svg.encode(), "image/svg+xml")
                 return
             if path == "/api/templates":
                 from ..templates import TEMPLATES
@@ -293,6 +307,20 @@ def make_server(base: Path, port: int = 0) -> ThreadingHTTPServer:
                 ws.switch(created.parent)
                 job.reset()
                 self._json({"dir": str(ws.base)})
+            elif path == "/api/comb":
+                import contextlib
+                import io
+
+                from ..cli import main as cli_main
+
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+                    code = cli_main(["comb", str(ws.base / "project.yaml")])
+                files = sorted(p.name for p in (ws.out / "comb").glob("*.dxf"))
+                self._json(
+                    {"code": code, "lines": buf.getvalue().splitlines(), "files": files},
+                    HTTPStatus.OK if code == 0 else HTTPStatus.UNPROCESSABLE_ENTITY,
+                )
             elif path == "/api/open-out":
                 if not ws.out.is_dir():
                     self._json({"error": "теки out/ ще немає"}, HTTPStatus.NOT_FOUND)

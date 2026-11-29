@@ -13,7 +13,7 @@ from .airfoil import (
     check_project_airfoils,
     compute_polar,
 )
-from .calibration import calibrate
+from .calibration import calibrate, predictions
 from .config import ConfigError, Issue, load_project
 from .config.models import SheetMaterial
 from .export.bom import cut_list, stock_plan, write_bom
@@ -52,11 +52,14 @@ def _design(args: argparse.Namespace) -> int:
 
     out = Path(args.out) if args.out else project.base_dir / "out"
     out.mkdir(parents=True, exist_ok=True)
-    (out / "summary.json").unlink(missing_ok=True)  # підсумок лише від успішного запуску
+    for stale in ("summary.json", "parts.json"):  # підсумки лише від успішного запуску
+        (out / stale).unlink(missing_ok=True)
     print(f"Проєкт: {project.spec.name}")
     calib = None
     try:
         result = run_sizing(project, library)
+        # прогноз мас деталей і вузлів до калібрування — для порівняння з вагами (інтерфейс)
+        preds = predictions(project, result)
         if project.calibration is not None:
             # прогноз до калібрування → уточнення коефіцієнтів → перерахунок
             project, calib = calibrate(project, result)
@@ -214,7 +217,8 @@ def _design(args: argparse.Namespace) -> int:
     for warning in dict.fromkeys(warnings):
         print(f"Попередження: {warning}", file=sys.stderr)
     code = 3 if collisions or not result.ok else 0
-    _write_summary(out, result, collisions, list(dict.fromkeys(warnings)), code)
+    _write_summary(out, result, collisions, list(dict.fromkeys(warnings)), code, calib)
+    _write_json(out / "parts.json", preds)
     if collisions:
         print("Є колізії деталей — див. звіт і переглядач.", file=sys.stderr)
         return 3
@@ -224,7 +228,15 @@ def _design(args: argparse.Namespace) -> int:
     return 0
 
 
-def _write_summary(out: Path, result, collisions, warnings: list[str], code: int) -> None:  # noqa: ANN001
+def _write_json(path: Path, data: object) -> None:
+    import json
+
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _write_summary(  # noqa: ANN001
+    out: Path, result, collisions, warnings: list[str], code: int, calib=None
+) -> None:
     """out/summary.json — підсумок для інтерфейсу (``avia serve``): критерії, попередження,
     поради, основні числа."""
     import json
@@ -254,6 +266,30 @@ def _write_summary(out: Path, result, collisions, warnings: list[str], code: int
         "collisions": [{"a": c.a, "b": c.b, "depth": float(c.depth)} for c in collisions],
         "warnings": warnings,
         "suggestions": list(result.suggestions),
+        "calibration": {
+            "comparisons": [
+                {
+                    "stage": c.stage,
+                    "item": c.item,
+                    "predicted": float(c.predicted),
+                    "measured": float(c.measured),
+                    "unit": c.unit,
+                    "error": float(c.error),
+                }
+                for c in (calib.comparisons if calib else ())
+            ],
+            "adjustments": [
+                {
+                    "stage": a.stage,
+                    "parameter": a.parameter,
+                    "before": float(a.before),
+                    "after": float(a.after),
+                    "source": a.source,
+                }
+                for a in (calib.adjustments if calib else ())
+            ],
+            "notes": list(calib.notes) if calib else [],
+        },
     }
     (out / "summary.json").write_text(
         json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"

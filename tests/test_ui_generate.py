@@ -76,7 +76,9 @@ def test_generate_matches_cli(served, tmp_path):
     assert json.loads((cli / "out/summary.json").read_text())["criteria"] == summary["criteria"]
 
     project = call(base + "/api/project")[1]
-    assert {"report.html", "viewer.html", "summary.json"} <= set(project["outputs"])
+    assert {"report.html", "viewer.html", "summary.json", "parts.json"} <= set(project["outputs"])
+    parts = call(base + "/out/parts.json")[1]
+    assert parts["parts"] and set(parts["assemblies"]) == {"wing", "fuselage", "tail"}
     name = project["sheets"][0]
     code, svg = call(base + f"/api/sheet/{name}.svg")
     assert code == 200 and svg.startswith(b"<svg") and b"<path" in svg
@@ -104,3 +106,30 @@ def test_sheet_svg_rejects_paths(served):
     _, base = served
     assert call(base + "/api/sheet/..%2fproject.yaml.svg")[0] == 404
     assert call(base + "/api/sheet/missing.dxf.svg")[0] == 404
+
+
+def _geometry(path):
+    import ezdxf
+
+    return [
+        (e.dxf.layer, [tuple(round(c, 4) for c in p) for p in e.get_points("xy")])
+        for e in ezdxf.readfile(path).modelspace()
+    ]
+
+
+def test_comb_from_ui_matches_cli(served, tmp_path):
+    srv, base = served
+    code, body = call(base + "/api/comb", {})
+    assert code == 200 and body["code"] == 0
+    assert body["files"] == ["comb-xps-3.dxf", "comb-xps-4.5.dxf"]
+    cli = copy(tmp_path, "foam800", "cli")
+    assert main(["comb", str(cli / "project.yaml")]) == 0
+    for name in body["files"]:
+        # DXF з часом створення й GUID у заголовку — порівнюємо геометрію
+        assert _geometry(srv.workspace.out / "comb" / name) == _geometry(cli / "out/comb" / name)
+    assert call(base + "/api/project")[1]["combs"] == body["files"]
+    code, svg = call(base + "/api/comb/comb-xps-3.dxf.svg")
+    assert code == 200 and b"<path" in svg
+    # ескіз гребінки — по деталях, а не по всій зоні листа
+    vb = [float(v) for v in svg.split(b'viewBox="')[1].split(b'"')[0].split()]
+    assert vb[2] < 300
