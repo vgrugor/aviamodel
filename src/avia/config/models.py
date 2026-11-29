@@ -214,6 +214,10 @@ class CombSettings(Strict):
 class NestingSettings(Strict):
     part_spacing: NonNegative
     sheet_margin: NonNegative
+    group_by: Literal["auto", "assembly", "none"] = "auto"
+    """Розкладка за групами складання (кожна частина крила, оперення, фюзеляж — на власних
+    листах): assembly — так, none — усе разом за матеріалом, auto — assembly для крила
+    foam_wrap, none для наборного."""
 
 
 class AeroSettings(Strict):

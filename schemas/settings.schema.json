@@ -343,6 +343,16 @@
           "type": "number",
           "description": "відступ від краю листа, мм",
           "default": 3.0
+        },
+        "group_by": {
+          "default": "auto",
+          "description": "Розкладка за групами складання (кожна частина крила, оперення, фюзеляж — на власних\nлистах): assembly — так, none — усе разом за матеріалом, auto — assembly для крила\nfoam_wrap, none для наборного.",
+          "enum": [
+            "auto",
+            "assembly",
+            "none"
+          ],
+          "type": "string"
         }
       },
       "type": "object"

@@ -105,6 +105,7 @@ class Workspace:
                 "summary.json",
                 "parts.json",
                 "airfoils.json",
+                "sheets.json",
             )
             if (self.out / name).is_file()
         ]

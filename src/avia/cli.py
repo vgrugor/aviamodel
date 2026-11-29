@@ -15,7 +15,7 @@ from .airfoil import (
 )
 from .calibration import calibrate, predictions
 from .config import ConfigError, Issue, load_project
-from .config.models import SheetMaterial
+from .config.models import SheetMaterial, WingConstruction
 from .export.bom import cut_list, stock_plan, write_bom
 from .export.dxf import SheetLayout, write_sheet_dxf
 from .export.model3d import write_model
@@ -24,6 +24,7 @@ from .export.viewer import write_viewer
 from .mass import by_group
 from .model3d import assign_steps, build_bodies, find_collisions, step_titles
 from .nesting import place_single, split_for_sheet, stack_vertical
+from .nesting.groups import assign_groups, group_order, group_title
 from .nesting.layout import nest
 from .parts2d import (
     make_comb,
@@ -52,7 +53,11 @@ def _design(args: argparse.Namespace) -> int:
 
     out = Path(args.out) if args.out else project.base_dir / "out"
     out.mkdir(parents=True, exist_ok=True)
-    for stale in ("summary.json", "parts.json"):  # підсумки лише від успішного запуску
+    for stale in (
+        "summary.json",
+        "parts.json",
+        "sheets.json",
+    ):  # підсумки лише від успішного запуску
         (out / stale).unlink(missing_ok=True)
     print(f"Проєкт: {project.spec.name}")
     calib = None
@@ -144,18 +149,34 @@ def _design(args: argparse.Namespace) -> int:
     warnings += list(asm.fuselage.warnings)
     warnings += list(asm.tail.warnings) + list(st.spar.warnings) + list(st.balance.warnings)
     min_web = project.settings.parts.min_web
-    pieces = []
-    n_split = 0
     for part in asm.parts():
         warnings += part.warnings
-        material = result.project.materials[part.material]
-        assert isinstance(material, SheetMaterial)
-        split = split_for_sheet(
-            part, material, spec.laser.bed, margin, min_web, project.settings.nesting.part_spacing
-        )
-        n_split += len(split) > 1
-        pieces += split
-    sheets = nest(result.project, pieces)
+    # розкладка: усе разом за матеріалом або окремо за групами складання (grouped-nesting)
+    group_by = project.settings.nesting.group_by
+    if group_by == "auto":
+        foam = spec.wing.construction is WingConstruction.foam_wrap
+        group_by = "assembly" if foam else "none"
+    groups = assign_groups(asm) if group_by == "assembly" else {"": asm.parts()}
+    sheets = []
+    split_ids: set[str] = set()
+    for group in sorted(groups, key=group_order):
+        pieces = []
+        for part in groups[group]:
+            material = result.project.materials[part.material]
+            assert isinstance(material, SheetMaterial)
+            split = split_for_sheet(
+                part,
+                material,
+                spec.laser.bed,
+                margin,
+                min_web,
+                project.settings.nesting.part_spacing,
+            )
+            if len(split) > 1:
+                split_ids.add(part.id)
+            pieces += split
+        sheets += nest(result.project, pieces, group)
+    n_split = len(split_ids)
     sheets_dir = out / "sheets"
     for stale in sheets_dir.glob("*.dxf"):
         stale.unlink()  # листи попередніх запусків
@@ -164,6 +185,22 @@ def _design(args: argparse.Namespace) -> int:
             SheetLayout(sheet.width, sheet.height, sheet.parts, sheet.kerf),
             sheets_dir / f"{sheet.name}.dxf",
         )
+    _write_json(
+        out / "sheets.json",
+        [
+            {
+                "name": sh.name,
+                "group": sh.group,
+                "title": group_title(sh.group),
+                "material": sh.material,
+                "parts": sorted({p.id for p in sh.parts}),
+                "count": len(sh.parts),
+                "blank": [round(v, 1) for v in sh.blank],
+                "utilization": round(sh.utilization, 3),
+            }
+            for sh in sheets
+        ],
+    )
     items = cut_list(asm.wing, asm.tail)
     write_bom(out / "bom.csv", result.project, sheets, items)
     plan = stock_plan(result.project, items)
@@ -171,14 +208,22 @@ def _design(args: argparse.Namespace) -> int:
     n_parts = sum(p.quantity for p in asm.parts())
     print(f"  деталей: {len(asm.parts())} типів, {n_parts} шт.", end="")
     print(f"; розрізано зі стиками: {n_split}" if n_split else "")
-    print(f"  розкладка: {len(sheets)} DXF (зон листа) → {sheets_dir}")
+    n_groups = len({s.group for s in sheets if s.group})
+    by_groups = f", {n_groups} груп складання" if n_groups else ""
+    print(f"  розкладка: {len(sheets)} DXF (зон листа){by_groups} → {sheets_dir}")
     for mid in sorted({s.material for s in sheets}):
         own = [s for s in sheets if s.material == mid]
-        n_phys = len({s.index for s in own})
+        n_phys = len({(s.group, s.index) for s in own})
         m = result.project.materials[mid]
         util = sum(s.used_area for s in own) / (n_phys * m.size.length * m.size.width)
         zones = f", {len(own)} заходів лазера" if len(own) != n_phys else ""
         print(f"    {mid}: {n_phys} лист(ів){zones}, використано {util:.0%} площі")
+    if n_groups:
+        print("  групи (заготовки, мм):")
+        for g in sorted({sh.group for sh in sheets}, key=group_order):
+            own = [sh for sh in sheets if sh.group == g]
+            blanks = ", ".join(f"{sh.material} {sh.blank[0]:.0f}×{sh.blank[1]:.0f}" for sh in own)
+            print(f"    {g} ({group_title(g).lower()}): {blanks}")
     if plan:
         print(
             "  рейки (cut-list → bom.csv): "

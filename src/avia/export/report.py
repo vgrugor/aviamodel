@@ -477,19 +477,44 @@ def write_report(out: Path, data: ReportData) -> Path:
         f"<p>Деталей: {len(asm.parts())} типів, {n_parts} шт.; розрізано зі стиками: {data.n_split}. "
         f'Специфікація — <a href="bom.csv">bom.csv</a>, 3D — <a href="viewer.html">viewer.html</a>.</p>'
     )
-    rows = []
-    for sh in data.sheets:
-        zone = f"зона {sh.segment} (від {sh.offset:.0f} мм)" if sh.segment else "весь лист"
-        rows.append(
-            [
-                f'<a href="sheets/{e(sh.name)}.dxf">{e(sh.name)}</a>',
-                e(sh.material),
-                zone,
-                str(len(sh.parts)),
-                f"{sh.utilization:.0%}",
-            ]
+    from ..nesting.groups import group_order, group_title
+
+    def sheet_rows(sheets) -> list[list[str]]:  # noqa: ANN001
+        rows = []
+        for sh in sheets:
+            zone = f"зона {sh.segment} (від {sh.offset:.0f} мм)" if sh.segment else "весь лист"
+            bw, bh = sh.blank
+            ids = sorted({p.id for p in sh.parts})
+            rows.append(
+                [
+                    f'<a href="sheets/{e(sh.name)}.dxf">{e(sh.name)}</a>',
+                    e(sh.material),
+                    zone,
+                    str(len(sh.parts)),
+                    f"{bw:.0f} × {bh:.0f}",
+                    f"{sh.utilization:.0%}",
+                    e(", ".join(ids)),
+                ]
+            )
+        return rows
+
+    head = ["DXF", "Матеріал", "Зона", "Деталей", "Заготовка, мм", "Заповнення", "Деталі"]
+    groups = sorted({sh.group for sh in data.sheets}, key=group_order)
+    if groups == [""]:
+        add(_table(head, sheet_rows(data.sheets), {3, 5}))
+    else:
+        add(
+            '<p class="sub">Розкладка за групами складання: кожна група — на власних листах; '
+            "заготовка — найменший прямокутник з розкладкою (щоб підібрати обрізок).</p>"
         )
-    add(_table(["DXF", "Матеріал", "Зона", "Деталей", "Заповнення"], rows, {3, 4}))
+        for g in groups:
+            own = [sh for sh in data.sheets if sh.group == g]
+            per_mat = {}
+            for sh in own:
+                per_mat.setdefault(sh.material, set()).add(sh.index)
+            totals = ", ".join(f"{e(m)} — {len(i)} лист." for m, i in sorted(per_mat.items()))
+            add(f'<h3>{e(g)} — {e(group_title(g))}</h3><p class="sub">{totals}</p>')
+            add(_table(head, sheet_rows(own), {3, 5}))
     add(
         "<p><b>Рейки й прутки (cut-list)</b></p>"
         + _table(

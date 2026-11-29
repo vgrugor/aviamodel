@@ -136,3 +136,4 @@ comb:
 nesting:
   part_spacing: 2.0          # відступ між деталями на листі, мм
   sheet_margin: 3.0          # відступ від краю листа, мм
+  group_by: auto             # за групами складання: assembly | none | auto (assembly для XPS-крила)

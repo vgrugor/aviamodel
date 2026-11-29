@@ -650,12 +650,29 @@ function renderView() {
   const has = (f) => S.outputs.includes(f);
   let body;
   if (current === "sheets") {
-    body = h("div", {}, h("div", { class: "card" }, h("h2", {}, "Листи DXF"),
-      S.sheets.length ? h("p", { class: "hint" }, "Червоне — різ, синє — гравіювання, пунктир — межа зони листа. Один файл — один захід лазера.") : h("p", { class: "muted" }, "Ще не згенеровано."),
-      has("bom.csv") ? h("p", {}, h("a", { href: `/out/bom.csv?t=${S.stamp}`, target: "_blank" }, "Специфікація (bom.csv)")) : null),
-      h("div", { class: "sheets" }, S.sheets.map((n) => h("div", { class: "sheet" },
+    const info = {};
+    for (const x of S.sheetInfo || []) info[x.name + ".dxf"] = x;
+    const card = (n) => {
+      const x = info[n];
+      return h("div", { class: "sheet" },
         h("img", { src: `/api/sheet/${encodeURIComponent(n)}.svg?t=${S.stamp}`, alt: n, loading: "lazy" }),
-        h("div", {}, h("a", { href: `/out/sheets/${encodeURIComponent(n)}`, download: n }, n))))));
+        h("div", {}, h("a", { href: `/out/sheets/${encodeURIComponent(n)}`, download: n }, n)),
+        x ? h("div", { class: "hint" }, `${x.material}: заготовка ${x.blank[0].toFixed(0)} × ${x.blank[1].toFixed(0)} мм, ${x.count} дет.`) : null,
+        x ? h("div", { class: "hint" }, x.parts.join(", ")) : null);
+    };
+    const head = h("div", { class: "card" }, h("h2", {}, "Листи DXF"),
+      S.sheets.length ? h("p", { class: "hint" }, "Червоне — різ, синє — гравіювання, пунктир — межа зони листа. Один файл — один захід лазера; заготовка — найменший прямокутник з розкладкою (для обрізків).") : h("p", { class: "muted" }, "Ще не згенеровано."),
+      has("bom.csv") ? h("p", {}, h("a", { href: `/out/bom.csv?t=${S.stamp}`, target: "_blank" }, "Специфікація (bom.csv)")) : null);
+    const groups = [...new Set((S.sheetInfo || []).map((x) => x.group))];
+    if (groups.length && !(groups.length === 1 && groups[0] === "")) {
+      body = h("div", {}, head, ...groups.map((g) => {
+        const own = (S.sheetInfo || []).filter((x) => x.group === g);
+        return h("div", { class: "card" }, h("h3", {}, `${g} — ${own[0].title}`),
+          h("div", { class: "sheets" }, own.map((x) => card(x.name + ".dxf"))));
+      }));
+    } else {
+      body = h("div", {}, head, h("div", { class: "sheets" }, S.sheets.map(card)));
+    }
   } else {
     const file = current === "report" ? "report.html" : "viewer.html";
     body = has(file)
@@ -822,6 +839,10 @@ async function refreshOutputs() {
   S.parts = null;
   if (S.outputs.includes("parts.json")) {
     try { S.parts = await (await fetch(`/out/parts.json?t=${S.stamp}`)).json(); } catch { S.parts = null; }
+  }
+  S.sheetInfo = null;
+  if (S.outputs.includes("sheets.json")) {
+    try { S.sheetInfo = await (await fetch(`/out/sheets.json?t=${S.stamp}`)).json(); } catch { S.sheetInfo = null; }
   }
   S.airfoils = null;
   if (S.outputs.includes("airfoils.json")) {

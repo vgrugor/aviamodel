@@ -44,6 +44,19 @@ class Sheet:
     parts: tuple[Part2D, ...]
     """Розміщені деталі в системі листа (кожна копія окремо)."""
     kerf: float
+    group: str = ""
+    """Група складання (W1-R, T, F…) або "" — без групування."""
+
+    @property
+    def blank(self) -> tuple[float, float]:
+        """Розмір заготовки, мм: деталі розкладено від кута зони з відступом — заготовка
+        охоплює їх із таким самим відступом з протилежного боку (щоб підібрати обрізок)."""
+        if not self.parts:
+            return 0.0, 0.0
+        bounds = [p.cut_outline(self.kerf).bounds for p in self.parts]
+        x0, y0 = min(b[0] for b in bounds), min(b[1] for b in bounds)
+        x1, y1 = max(b[2] for b in bounds), max(b[3] for b in bounds)
+        return min(self.width, x1 + max(x0, 0.0)), min(self.height, y1 + max(y0, 0.0))
 
     @property
     def used_area(self) -> float:
@@ -55,7 +68,8 @@ class Sheet:
 
     @property
     def name(self) -> str:
-        return f"{self.material}-{self.index:02d}{self.segment}"
+        base = f"{self.material}-{self.index:02d}{self.segment}"
+        return f"{self.group}-{base}" if self.group else base
 
 
 def _ceil(v: float) -> int:
@@ -68,7 +82,9 @@ def _floor(v: float) -> int:
     return int(math.floor(v * SCALE + 1e-9))
 
 
-def nest(project: Project, parts: list[Part2D]) -> list[Sheet]:
+def nest(project: Project, parts: list[Part2D], group: str = "") -> list[Sheet]:
+    """Розкладка деталей на листи за матеріалом; ``group`` — група складання (власні листи й
+    нумерація)."""
     ns = project.settings.nesting
     bed = project.spec.laser.bed
     by_material: dict[str, list[Part2D]] = {}
@@ -154,5 +170,7 @@ def nest(project: Project, parts: list[Part2D]) -> list[Sheet]:
             raise RuntimeError(f"{mid}: розкладено {len(triples)} з {rid} деталей")
         for b in sorted(placed):
             sheet_no, letter, off, seg = bins[b]
-            sheets.append(Sheet(mid, sheet_no, letter, off, seg, h, tuple(placed[b]), m.laser.kerf))
+            sheets.append(
+                Sheet(mid, sheet_no, letter, off, seg, h, tuple(placed[b]), m.laser.kerf, group)
+            )
     return sheets

@@ -62,9 +62,12 @@ def write_bom(path: Path, project: Project, sheets: list[Sheet], items: list[Cut
     plan = stock_plan(project, items)
     with path.open("w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["розділ", "позиція", "матеріал", "кількість", "розмір, мм", "примітка"])
-        sheet_count = Counter(mid for mid, _ in {(s.material, s.index) for s in sheets})
-        for mid, n in sorted(sheet_count.items()):
+        w.writerow(
+            ["розділ", "позиція", "матеріал", "кількість", "розмір, мм", "примітка", "група"]
+        )
+        # фізичні листи: за матеріалом (і групою складання, якщо розкладка за групами)
+        phys = Counter((g, mid) for g, mid, _ in {(s.group, s.material, s.index) for s in sheets})
+        for (group, mid), n in sorted(phys.items()):
             m = project.materials[mid]
             size = getattr(m, "size", None)
             w.writerow(
@@ -75,16 +78,31 @@ def write_bom(path: Path, project: Project, sheets: list[Sheet], items: list[Cut
                     n,
                     f"{size.length:g}×{size.width:g}" if size else "",
                     "",
+                    group,
                 ]
             )
-        parts: Counter[tuple[str, str]] = Counter()
-        where: dict[str, set[str]] = {}
-        for s in sheets:
-            for p in s.parts:
-                parts[(p.id, p.material)] += 1
-                where.setdefault(p.id, set()).add(s.name)
-        for (pid, mid), n in sorted(parts.items()):
-            w.writerow(["деталі", pid, mid, n, "", ", ".join(sorted(where[pid]))])
+        # кожен DXF (захід лазера) — з розміром заготовки, щоб підібрати обрізок
+        for sh in sheets:
+            bw, bh = sh.blank
+            w.writerow(
+                [
+                    "dxf",
+                    f"{sh.name}.dxf",
+                    sh.material,
+                    len(sh.parts),
+                    f"{bw:.0f}×{bh:.0f}",
+                    "розмір заготовки",
+                    sh.group,
+                ]
+            )
+        parts: Counter[tuple[str, str, str]] = Counter()
+        where: dict[tuple[str, str], set[str]] = {}
+        for sh in sheets:
+            for p in sh.parts:
+                parts[(p.id, p.material, sh.group)] += 1
+                where.setdefault((p.id, sh.group), set()).add(sh.name)
+        for (pid, mid, group), n in sorted(parts.items()):
+            w.writerow(["деталі", pid, mid, n, "", ", ".join(sorted(where[(pid, group)])), group])
         for it in items:
             w.writerow(["рейки", it.id, it.material, it.quantity, f"{it.length:.0f}", ""])
         for mid, bars in sorted(plan.items()):
