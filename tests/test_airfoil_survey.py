@@ -50,18 +50,20 @@ def test_survey_rows(free, monkeypatch):
     real = sv.run_sizing
 
     def fake_run(project, library):
-        if project.spec.wing.root_airfoil == "e205":
-            raise XfoilError("XFOIL не завершився за 30 с (e205)")
+        if project.spec.wing.root_airfoil == "naca2414":
+            raise XfoilError("XFOIL не завершився за 30 с (naca2414)")
         return real(project, library)
 
     monkeypatch.setattr(sv, "run_sizing", fake_run)
     seen = []
-    rows = sv.survey(free, names=["ag35", "e214", "e205"], progress=lambda i, n, a: seen.append(a))
+    rows = sv.survey(
+        free, names=["ag35", "naca4314", "naca2414"], progress=lambda i, n, a: seen.append(a)
+    )
     by = {r.airfoil: r for r in rows}
-    assert set(by) == {"naca2412", "ag35", "e214", "e205"} and len(seen) == 4
-    assert by["naca2412"].current and not by["e214"].current
+    assert set(by) == {"naca2412", "ag35", "naca4314", "naca2414"} and len(seen) == 4
+    assert by["naca2412"].current and not by["naca4314"].current
     assert by["ag35"].status == "unfit" and "затонкий" in by["ag35"].reason
-    assert by["e205"].status == "xfoil" and "не зійшовся" in by["e205"].reason
+    assert by["naca2414"].status == "xfoil" and "не зійшовся" in by["naca2414"].reason
     ok = [r for r in rows if r.status == "ok"]
     assert [r.airfoil for r in rows[: len(ok)]] == [r.airfoil for r in ok]  # спершу пораховані
     good = [r for r in ok if r.criteria_ok]
@@ -79,3 +81,16 @@ def test_cli_writes_json(free, capsys):
     data = json.loads((out / "airfoils.json").read_text(encoding="utf-8"))
     assert data["current"] == "naca2412"
     assert {r["airfoil"] for r in data["rows"]} == {"naca2412", "e214"}
+
+
+@pytest.mark.parametrize(
+    "airfoil,weak", [("naca2410", True), ("sd7037", True), ("naca2412", False), ("naca2414", False)]
+)
+def test_weak_rib_under_spar_slot_is_unfit(free, airfoil, weak):
+    """Під прорізом лонжерона («у замок») має лишатися не менше мінімальної перемички."""
+    lib = AirfoilLibrary.for_project(free)
+    issue = sv.construction_issue(sv.with_airfoil(free, airfoil), lib)
+    if weak:
+        assert issue and "слабка під прорізом лонжерона" in issue
+    else:
+        assert issue is None
