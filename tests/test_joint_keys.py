@@ -32,7 +32,9 @@ def test_keys_root_straight_double_and_break_angled(foam):
     fs = project.settings.foam
     keys = _keys(asm)
     assert set(keys) == {"W-KEY0", "W-KEY2"}
-    assert all(k.quantity == 2 and k.material == "xps-4.5" for k in keys.values())
+    assert all(k.material == "xps-4.5" for k in keys.values())
+    # два шари кожного ключа: кореневий — один на обидві половини, зламу — на кожну
+    assert keys["W-KEY0"].quantity == 2 and keys["W-KEY2"].quantity == 4
     # корінь плаский — пряма, симетрична, по key_length у кожну половину
     root = keys["W-KEY0"].outline
     minx, _, maxx, _ = root.bounds
@@ -63,7 +65,7 @@ def test_model_with_keys_has_no_collisions(foam):
     _, asm = foam
     bodies = build_bodies(asm)
     ids = {b.id for b in bodies}
-    assert {"W-KEY0a", "W-KEY0b", "W-KEY2-R", "W-KEY2-L"} <= ids
+    assert {"W-KEY0a", "W-KEY0b", "W-KEY2a-R", "W-KEY2b-R", "W-KEY2a-L", "W-KEY2b-L"} <= ids
     failed: list = []
     assert find_collisions(bodies, failed=failed) == []
     assert failed == []

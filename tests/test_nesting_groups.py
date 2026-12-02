@@ -48,7 +48,7 @@ def test_foam_groups(free):
             assert w1["W-R00" + k] == 1  # подвійна коренева — по одній на половину
             assert w1["W-R05" + k] == 1 and w2["W-R05" + k] == 1  # зламу — внутр. й зовн.
         # ключі: кореневий (2 шари) — у W1-R, зламу — у W1 кожної половини
-        assert w1["W-KEY2"] == 1 and "W-KEY2" not in w2
+        assert w1["W-KEY2"] == 2 and "W-KEY2" not in w2  # два шари на половину
         assert (w1.get("W-KEY0", 0) == 2) == (side == "R")
         assert w1["W-R01"] == 1 and w2["W-R08"] == 1 and "W-R08" not in w1
     assert set(ids(groups, "T")) == {"T-STAB", "T-FIN"}

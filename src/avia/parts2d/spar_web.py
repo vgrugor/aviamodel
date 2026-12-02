@@ -459,8 +459,9 @@ def key_id(st: RibStation) -> str:
 def build_key_parts(project: Project, wing: WingGeometry, full: Polygon) -> list[Part2D]:
     """Ключі стику (modular-wing/02): пласкі деталі в площині стінки, що заходять у кишені
     обох модулів на ``foam.key_length`` і задають кут V стику. Гладкі (вставляються в уже
-    закриті кишені): контур стінки між модулями мінус ``foam.key_clearance``. Кореневий —
-    подвійної товщини (дві копії, склеїти між собою); ключ зламу — по одному на половину."""
+    закриті кишені): контур стінки між модулями мінус ``foam.key_clearance``. Кожен ключ —
+    два шари, склеєні між собою (подвійна товщина): кореневий — 2 шт., ключ зламу — по два
+    шари на кожну половину (4 шт.)."""
     fs = project.settings.foam
     if fs.key_length <= 0:
         return []
@@ -494,5 +495,6 @@ def build_key_parts(project: Project, wing: WingGeometry, full: Polygon) -> list
         label = fit_label(pid, key, th, prefer="center")
         if not label:
             warnings.append(f"{pid}: напис не вміщується — не гравіюється")
-        out.append(Part2D(pid, web.id, key, label, None, tuple(warnings), 2))
+        n = 2 if st.kind is StationKind.root else 4  # шари × половини
+        out.append(Part2D(pid, web.id, key, label, None, tuple(warnings), n))
     return out

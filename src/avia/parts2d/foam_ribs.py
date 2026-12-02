@@ -173,12 +173,10 @@ def rib_tabs(
 
 
 def key_thickness(project: Project, wing: WingGeometry, st: RibStation) -> float:
-    """Товщина ключа стику, що проходить крізь нервюру: кореневий — подвійний."""
-    from .spar_web import joint_s
-
+    """Товщина ключа стику, що проходить крізь нервюру: усі ключі — два склеєні шари
+    матеріалу стінки."""
     web = _sheet(project, project.spec.wing.materials.spar_web).thickness.measured
-    nearest = min(range(len(joint_s(wing))), key=lambda i: abs(joint_s(wing)[i] - st.s))
-    return web * (2 if nearest == 0 else 1)
+    return 2 * web
 
 
 def build_foam_rib_parts(project: Project, wing: WingGeometry) -> list[Part2D]:

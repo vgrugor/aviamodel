@@ -227,7 +227,7 @@ def test_pocket_ribs_split_by_key(foam):
         gap = tl.outline.bounds[0] - n.outline.bounds[2]
         us = wing.spar_position * st.chord
         assert n.outline.bounds[2] < us < tl.outline.bounds[0]
-        assert gap == pytest.approx(t * (2 if st.kind is StationKind.root else 1), abs=0.05)
+        assert gap == pytest.approx(2 * t, abs=0.05)  # ключ — два шари
         assert n.quantity == tl.quantity == st.quantity
 
 

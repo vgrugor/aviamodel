@@ -631,14 +631,15 @@ def _foam_wing_bodies(asm: Assembly) -> list[Body]:
         t_web = _thickness(asm, part)
         if "-WEB-" in part.id:
             out.append(web_body(part, part.id, "web", -t_web / 2))
-        elif part.id == "W-KEY0":
-            # кореневий ключ — два склеєні шари, разом симетрично лінії лонжерона
-            out += [
-                web_body(part, "W-KEY0a", "key", -t_web),
-                web_body(part, "W-KEY0b", "key", 0.0),
-            ]
         elif part.id.startswith("W-KEY"):
-            out += _pair(web_body(part, part.id, "key", -t_web / 2), part.quantity)
+            # ключ стику — два склеєні шари, разом симетрично лінії лонжерона; кореневий —
+            # один на обидві половини, ключ зламу — на кожну половину (дзеркальна пара)
+            layers = [
+                web_body(part, part.id + "a", "key", -t_web),
+                web_body(part, part.id + "b", "key", 0.0),
+            ]
+            for b in layers:
+                out += [b] if part.id == "W-KEY0" else _pair(b, 2)
     return out
 
 

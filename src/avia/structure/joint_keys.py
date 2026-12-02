@@ -1,7 +1,7 @@
 """Міцність стику панелей foam_wrap з ключем (modular-wing/03).
 
 На стику (корінь, злам) стінки лонжерона немає — її місце в кишенях займає ключ стику
-(кореневий — подвійної товщини). Переріз стику — як у ``foam_box``: обшивка XPS зі скотчем
+(усі ключі — два склеєні шари). Переріз стику — як у ``foam_box``: обшивка XPS зі скотчем
 (скотч іде через стик), а замість стінки — ключ (висота — стінка мінус зазор
 ``foam.key_clearance`` зверху й знизу). Перевіряється:
 
@@ -96,7 +96,7 @@ def check_joint_keys(project: Project, wing: WingGeometry, mass_g: float) -> lis
             continue
         lo, _, hi = web_slot_bounds(body, u)
         lo, hi = lo + fs.key_clearance, hi - fs.key_clearance
-        tk = web.thickness.measured * (2 if st.kind is StationKind.root else 1)
+        tk = 2 * web.thickness.measured  # ключі — два склеєні шари
         hk = max(hi - lo, 0.0)
         mi, vi = float(np.interp(st.y, y, m)), float(np.interp(st.y, y, v))
         ei, z_lo, z_na, z_hi, _ = section(project, wing, st, web_override=(tk, lo, hi))

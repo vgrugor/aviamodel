@@ -25,7 +25,7 @@ def test_check_per_joint_root_double(example_dir):
     assert [c.key for c in checks] == ["W-KEY0", "W-KEY2"]
     root, brk = checks
     t = project.materials["xps-4.5"].thickness.measured
-    assert root.thickness == pytest.approx(2 * t) and brk.thickness == pytest.approx(t)
+    assert root.thickness == pytest.approx(2 * t) and brk.thickness == pytest.approx(2 * t)
     assert root.moment > brk.moment > 0  # корінь навантажений найбільше
     assert all(c.margin > 0 for c in checks)
     assert key_warnings(checks) == []
