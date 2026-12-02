@@ -73,9 +73,12 @@ def web_slot_bounds(body: BaseGeometry, u: float) -> tuple[float, float, float]:
 
 
 def foam_rib_body(
-    project: Project, wing: WingGeometry, st: RibStation
+    project: Project, wing: WingGeometry, st: RibStation, stretch: bool = True
 ) -> tuple[BaseGeometry, float]:
-    """Тіло нервюри без прорізу (фізичні координати площини нервюри) і u прорізу."""
+    """Тіло нервюри без прорізу (фізичні координати площини нервюри) і u прорізу.
+
+    ``stretch`` — переріз у площині станції (на стику — бісектриса, профіль розтягнутий на
+    ``v_scale``); False — переріз перпендикулярно панелі (торцеві нервюри, modular-wing)."""
     fs = project.settings.foam
     skin = _sheet(project, project.spec.wing.materials.skin).thickness.measured
     c = st.chord
@@ -85,8 +88,47 @@ def foam_rib_body(
     u1 = rear_cut(inner, c, fs.rib_tail_min_height, c - fs.te_glue_width)
     body = inner.intersection(box(u0, -BIG, u1, BIG))
     body = affinity.rotate(body, -st.twist_deg, origin=(c, 0.0))
-    body = affinity.scale(body, 1.0, st.v_scale, origin=(0.0, 0.0))
+    if stretch:
+        body = affinity.scale(body, 1.0, st.v_scale, origin=(0.0, 0.0))
     return body, wing.spar_position * c
+
+
+def is_joint_rib(st: RibStation) -> bool:
+    """Торцева нервюра стику панелей (корінь, злам): подвійна пара, по одній на модуль."""
+    return st.kind in (StationKind.root, StationKind.brk)
+
+
+def joint_rib_sides(
+    wing: WingGeometry, st: RibStation
+) -> list[tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    """Для торцевої нервюри кожного модуля правої половини: (e_n панелі, напрям від площини
+    стику всередину модуля, нормаль площини стику всередину модуля)."""
+    if st.kind is StationKind.root:
+        p = wing.panels[0]
+        return [(p.e_n, p.e_s, np.array([0.0, 1.0, 0.0]))]
+    inner, outer = wing.panels[st.panel - 1], wing.panels[st.panel]
+    n = inner.e_s + outer.e_s
+    n = n / np.linalg.norm(n)
+    return [(inner.e_n, -inner.e_s, -n), (outer.e_n, outer.e_s, n)]
+
+
+def joint_setback(project: Project, wing: WingGeometry, st: RibStation) -> float:
+    """Відступ торцевої нервюри від площини стику, мм: нервюра перпендикулярна своїй панелі
+    й не заходить за площину стику (+ ``foam.joint_rib_gap``); стик без кута — 0."""
+    if not is_joint_rib(st):
+        return 0.0
+    body, _ = foam_rib_body(project, wing, st, stretch=False)
+    if body.is_empty:
+        return 0.0
+    w_lo, w_hi = body.bounds[1], body.bounds[3]
+    need, angled = 0.0, False
+    for e_n, e_in, m in joint_rib_sides(wing, st):
+        k = float(np.dot(e_n, m))
+        if abs(k) > 1e-9:
+            angled = True
+        for w in (w_lo, w_hi):
+            need = max(need, -w * k / float(np.dot(e_in, m)))
+    return need + project.settings.foam.joint_rib_gap if angled else 0.0
 
 
 def tab_range(project: Project, wing: WingGeometry, st: RibStation) -> tuple[float, float] | None:
@@ -120,7 +162,8 @@ def build_foam_rib_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
     out = []
     for st in wing.stations:
         mat = _sheet(project, wm.heavy_rib if st.heavy else wm.rib)
-        body, u = foam_rib_body(project, wing, st)
+        # торцеві нервюри — перпендикулярно панелі (відступ від стику — joint_setback)
+        body, u = foam_rib_body(project, wing, st, stretch=not is_joint_rib(st))
         warnings: list[str] = []
         t_max = st.airfoil.max_thickness()[0] * st.chord
         if body.is_empty or _height_at(body, u) < min_h:
@@ -141,9 +184,14 @@ def build_foam_rib_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
                 )
             )
             continue
+        from .spar_web import in_pocket  # цикл імпорту: spar_web бере тіло нервюри звідси
+
         _, mid, _ = web_slot_bounds(body, u)
         w = web.thickness.measured + mat.laser.fit_clearance
-        outline = body.difference(box(u - w / 2, mid, u + w / 2, BIG))
+        if in_pocket(project, wing, st):
+            outline = body  # кишеня під ключ: стінки тут немає (вікно під ключ — задача 02)
+        else:
+            outline = body.difference(box(u - w / 2, mid, u + w / 2, BIG))
         if not isinstance(outline, Polygon):
             pieces = list(getattr(outline, "geoms", [outline]))
             outline = max(pieces, key=lambda g: g.area)

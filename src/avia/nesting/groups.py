@@ -6,7 +6,7 @@
 - Крило foam_wrap — по групі на кожну частину обшивки: ``W<n>-R`` і ``W<n>-L``. Нервюри —
   за панеллю, по одній копії в праву й ліву групу; коренева подвійна — по одній у W1-R і
   W1-L; подвійна нервюра зламу — внутрішня в групу внутрішньої панелі, зовнішня — зовнішньої;
-  частина стінки лонжерона — у групу, над якою лежить більша частина її довжини.
+  стінка лонжерона ріжеться по модулях панелей (modular-wing/01) — у групу свого модуля.
 - Наборне крило — одна група ``W`` (обшивка D-box у нього ріжеться інакше).
 - Оперення ``T-*`` → ``T``; фюзеляж ``F-*`` → ``F``.
 """
@@ -28,10 +28,6 @@ def wing_group(panel: int, side: str) -> str:
     return f"W{panel + 1}-{side}"
 
 
-def _overlap(a0: float, a1: float, b0: float, b1: float) -> float:
-    return max(0.0, min(a1, b1) - max(a0, b0))
-
-
 def assign_groups(asm) -> dict[str, list[Part2D]]:  # noqa: ANN001 — sizing.Assembly
     """Група → копії деталей (``quantity`` — скільки копій у цій групі)."""
     out: dict[str, list[Part2D]] = defaultdict(list)
@@ -42,7 +38,6 @@ def assign_groups(asm) -> dict[str, list[Part2D]]:  # noqa: ANN001 — sizing.As
 
     foam = asm.wing.construction is WingConstruction.foam_wrap
     stations = {s.id: s for s in asm.wing.stations}
-    panels = asm.wing.panels
 
     for part in asm.ribs:
         st = stations.get(part.id)
@@ -67,16 +62,12 @@ def assign_groups(asm) -> dict[str, list[Part2D]]:  # noqa: ANN001 — sizing.As
         elif "-SKIN-" in part.id:
             n = int(part.id[1 : part.id.index("-")]) - 1
             put(wing_group(n, part.id.rsplit("-", 1)[1]), part, part.quantity)
+        elif "-WEB-" in part.id:
+            # стінка модуля панелі: W<n>-WEB-<R|L>[k]
+            n = int(part.id[1 : part.id.index("-")]) - 1
+            put(wing_group(n, part.id.split("-WEB-")[1][0]), part, part.quantity)
         else:
-            # частина стінки лонжерона (система Y, Z) — де лежить більша частина довжини
-            y0, y1 = part.outline.bounds[0], part.outline.bounds[2]
-            best, best_len = None, -1.0
-            for p in panels:
-                for side, (a0, a1) in (("R", (p.y0, p.y1)), ("L", (-p.y1, -p.y0))):
-                    length = _overlap(y0, y1, a0, a1)
-                    if length > best_len:
-                        best, best_len = wing_group(p.index, side), length
-            put(best or WING, part, part.quantity)
+            put(WING, part, part.quantity)
 
     for part in asm.tail_parts:
         put(TAIL if part.id.startswith("T-") else FUSELAGE, part, part.quantity)

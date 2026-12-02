@@ -16,9 +16,14 @@
 пази обшивки; посередині кожного прольоту між нервюрами (``foam.spar_tab_pitch`` > 0 —
 рідше), симетрично на обох половинах; якщо посередині стик стінки — поруч, поза стиком.
 
-Стінка ріжеться на частини, що вміщуються в поле лазера. Стики — Z-подібні
-(ступінь на середині висоти, довжина ``Z_STEP``), посередині прольоту між нервюрами і
-не ближче ``foam.spar_joint_offset`` від стиків обшивки (корінь і злами).
+Модулі панелей (modular-wing/01): стінка ріжеться рівно по стиках обшивки — кожна панель
+кожної половини (W1-R, W1-L, W2-R, …) має свою стінку й збирається окремо. Біля стику
+(корінь, злам) стінка закінчується за ``foam.key_length`` від площини стику — між обшивками
+лишається кишеня під ключ стику; нервюри в кишені — без прорізу «у замок».
+
+Якщо стінка модуля довша за поле лазера — вона ріжеться на частини Z-стиками (ступінь на
+середині висоти, довжина ``Z_STEP``), посередині прольоту між нервюрами і не ближче
+``foam.spar_joint_offset`` від стиків обшивки.
 """
 
 from __future__ import annotations
@@ -27,6 +32,7 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
+from shapely import affinity
 from shapely.geometry import LineString, Polygon, box
 from shapely.ops import unary_union
 
@@ -34,7 +40,7 @@ from ..config import Project
 from ..config.models import SheetMaterial
 from ..geometry import RibStation, StationKind, WingGeometry
 from ..nesting import usable_sheet
-from .foam_ribs import foam_rib_body, web_slot_bounds
+from .foam_ribs import foam_rib_body, joint_setback, web_slot_bounds
 from .font import text_strokes, text_width
 from .label import fit_label
 from .part import Part2D
@@ -92,8 +98,11 @@ def _mirror(prof):  # noqa: ANN001, ANN202
     return left + prof
 
 
-def _joint_positions(project: Project, prof, max_len: float) -> list[float]:  # noqa: ANN001
-    """Жадібно: найдальший допустимий стик у межах max_len від початку частини."""
+def _joint_positions(  # noqa: ANN001
+    project: Project, prof, max_len: float, y_start: float | None = None, y_end: float | None = None
+) -> list[float]:
+    """Жадібно: найдальший допустимий стик у межах max_len від початку частини (стінка — від
+    ``y_start`` до ``y_end``, за замовчуванням — від першої до останньої станції)."""
     ys = [y for _, y, *_ in prof]
     zs = [mid for *_, mid, _ in prof]
     skin_joints = [0.0] + [y for st, y, *_ in prof if st.kind is StationKind.brk]
@@ -113,8 +122,9 @@ def _joint_positions(project: Project, prof, max_len: float) -> list[float]:  # 
             candidates.append(yc)
 
     joints = []
-    start = ys[0]
-    while arc(start, ys[-1]) > max_len:
+    start = ys[0] if y_start is None else y_start
+    end = ys[-1] if y_end is None else y_end
+    while arc(start, end) > max_len:
         reach = [c for c in candidates if c > start + 1 and arc(start, c + Z_STEP / 2) <= max_len]
         if not reach:
             raise ValueError(
@@ -159,29 +169,111 @@ def surface_w(wing: WingGeometry, panel: int, t: float) -> tuple[float, float]:
     return float(np.interp(xs, af.x, af.lower)) * c, float(np.interp(xs, af.x, af.upper)) * c
 
 
+def joint_s(wing: WingGeometry) -> list[float]:
+    """Стики панелей уздовж розмаху (довжина вздовж панелей від кореня): корінь і злами."""
+    out, s = [0.0], 0.0
+    for p in wing.panels[:-1]:
+        s += p.length
+        out.append(s)
+    return out
+
+
+def key_length(project: Project, wing: WingGeometry) -> float:
+    """Довжина кишені під ключ від площини стику, мм (0 — без кишень)."""
+    return project.settings.foam.key_length
+
+
+def in_pocket(project: Project, wing: WingGeometry, st: RibStation) -> bool:
+    """Нервюра в кишені під ключ: стінки тут немає — нервюра без прорізу «у замок»."""
+    k = key_length(project, wing)
+    if k <= 0:
+        return False
+    if st.kind in (StationKind.root, StationKind.brk):
+        return True
+    rib = _sheet(project, project.spec.wing.materials.rib).thickness.measured
+    return any(abs(st.s - sj) < k + rib / 2 + 1.0 for sj in joint_s(wing))
+
+
+def pocket_range(project: Project, wing: WingGeometry, panel: int) -> tuple[float, float]:
+    """(Y початку, Y кінця) стінки модуля панелі на правій половині."""
+    k = key_length(project, wing)
+    p = wing.panels[panel]
+    last = panel == len(wing.panels) - 1
+    return p.y0 + k * math.cos(p.gamma), p.y1 - (0.0 if last else k * math.cos(p.gamma))
+
+
+def _panel_prof(prof, wing: WingGeometry, panel: int):  # noqa: ANN001, ANN202
+    p = wing.panels[panel]
+    return [row for row in prof if p.y0 - 1e-9 <= row[1] <= p.y1 + 1e-9]
+
+
+def module_joints(project: Project, wing: WingGeometry) -> dict[int, list[float]]:
+    """Z-стики стінки кожного модуля (Y на правій половині; ліва — дзеркальна)."""
+    web = _sheet(project, project.spec.wing.materials.spar_web)
+    prof = web_profile(project, wing)
+    max_len = _max_len(project, web)
+    out = {}
+    for p in wing.panels:
+        y0, y1 = pocket_range(project, wing, p.index)
+        out[p.index] = _joint_positions(project, _panel_prof(prof, wing, p.index), max_len, y0, y1)
+    return out
+
+
+def module_region(project: Project, wing: WingGeometry, panel: int, side: float) -> Polygon:
+    """Область стінки модуля в системі деталі (Y, Z). Межа біля стику — паралельна площині
+    стику (слід бісектриси), на ``key_length`` вздовж панелі від лінії стику на хорді; при
+    ``key_length`` = 0 — сама площина стику. ``side`` — +1 права половина, −1 ліва."""
+    k = key_length(project, wing)
+    p = wing.panels[panel]
+    last = panel == len(wing.panels) - 1
+    d = np.array([math.cos(p.gamma), math.sin(p.gamma)])
+    ends = {st.y: st for st in wing.stations if st.kind in (StationKind.root, StationKind.brk)}
+
+    def boundary(y: float, t: float, inward: float) -> tuple[np.ndarray, np.ndarray]:
+        st = ends[min(ends, key=lambda yy: abs(yy - y))]
+        e = np.array(st.e_n[1:3]) / np.linalg.norm(st.e_n[1:3])
+        return web_point(wing, panel, t, 0.0)[1:] + d * k * inward, e
+
+    big = 1e3
+    a, ea = boundary(p.y0, 0.0, 1.0)
+    if last:
+        b, eb = web_point(wing, panel, 1.0, 0.0)[1:] + d * 50.0, np.array([-d[1], d[0]])
+    else:
+        b, eb = boundary(p.y1, 1.0, -1.0)
+    pts = np.array([a - ea * big, b - eb * big, b + eb * big, a + ea * big]) * [side, 1.0]
+    return Polygon(pts).buffer(0)
+
+
 def web_tabs(project: Project, wing: WingGeometry) -> list[WebTab]:
     fs = project.settings.foam
     length = fs.spar_tab_length
     if length <= 0:
         return []
-    web = _sheet(project, project.spec.wing.materials.spar_web)
-    joints = _joint_positions(project, _mirror(web_profile(project, wing)), _max_len(project, web))
     sts = sorted(wing.stations, key=lambda s: s.y)
     margin = length / 2 + Z_STEP / 2 + 2.0  # від стику стінки
     clear = length / 2 + 5.0  # від нервюри
-    stops = sorted({abs(j) for j in joints})  # стики обох половин (вони несиметричні)
+    # заборонені інтервали центру виступу: Z-стики модулів і кишені під ключ (стінки немає)
+    forbidden = [
+        (j - margin, j + margin) for js in module_joints(project, wing).values() for j in js
+    ]
+    edge = length / 2 + 2.0
+    for p in wing.panels:
+        y0, y1 = pocket_range(project, wing, p.index)
+        forbidden += [(p.y0 - 1.0, y0 + edge), (y1 - edge, p.y1 + 1.0)]
+    forbidden = [(a, b) for a, b in forbidden if b > a]
     cands: list[float] = []
     for a, b in zip(sts, sts[1:], strict=False):
         lo, hi = a.y + clear, b.y - clear
         if lo > hi:
             continue  # проліт закороткий — виступ зайшов би на нервюру
         mid = 0.5 * (a.y + b.y)
-        # посередині прольоту; якщо там стик — найближче місце поруч, поза стиком
-        options = [mid] + [j + d for j in stops for d in (-margin, margin)]
+        # посередині прольоту; якщо там стик чи кишеня — найближче місце поруч
+        options = [mid] + [y for f in forbidden for y in f]
         ok = [
             y
             for y in options
-            if lo - 1e-9 <= y <= hi + 1e-9 and all(abs(y - j) >= margin - 1e-9 for j in stops)
+            if lo - 1e-9 <= y <= hi + 1e-9
+            and all(not (f0 + 1e-9 < y < f1 - 1e-9) for f0, f1 in forbidden)
         ]
         if ok:
             cands.append(min(ok, key=lambda y: abs(y - mid)))
@@ -249,6 +341,8 @@ def build_spar_web_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
     # нервюра нахилена на кут V — і проріз теж)
     slots = []
     for st, y, z_lo, z_mid, _, ylo, _, en in prof:
+        if in_pocket(project, wing, st):
+            continue  # у кишені під ключ стінки немає
         rib_m = _sheet(project, wm.heavy_rib if st.heavy else wm.rib)
         double = st.kind in (StationKind.brk, StationKind.root)  # подвійні нервюри
         t = rib_m.thickness.measured * (2 if double else 1)
@@ -262,7 +356,9 @@ def build_spar_web_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
             out_dir = perp if perp[0] * y > 0 else -perp
             p_lo = p_lo - out_dir * t / 2
             p_mid = p_mid - out_dir * t / 2
-        half_lo = half_mid = 0.5 * (t + cl)
+        # торцеві нервюри на стику з V відсунуті від площини стику (joint_setback)
+        sb = joint_setback(project, wing, st)
+        half_lo = half_mid = 0.5 * (t + cl) + sb
         if st.kind is StationKind.brk:
             # дві нервюри зламу стоять у площинах своїх панелей (товщина кожної — уздовж її
             # e_s): у площині стінки, на висоті w від лінії зламу (уздовж бісектриси), вони
@@ -272,7 +368,7 @@ def build_spar_web_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
             g_in = wing.panels[st.panel - 1].dihedral_deg
             g_out = wing.panels[st.panel].dihedral_deg
             sigma = 1.0 if g_out >= g_in else -1.0
-            t1 = 0.5 * t
+            t1 = 0.5 * t + sb
             origin = np.array([math.copysign(abs(st.origin[1]), y), st.origin[2]])
 
             half_lo, half_mid = (
@@ -296,34 +392,57 @@ def build_spar_web_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
     if tabs:
         outline = outline.union(unary_union(tabs))
 
-    # частини
-    max_len = _max_len(project, web)
-    joints = _joint_positions(project, prof, max_len)
-    pieces: list[Polygon] = []
-    rest = outline
+    # модулі панелей: стінка між кишенями, Z-стики — усередині модуля
+    joints_by_panel = module_joints(project, wing)
     d = Z_STEP / 2
-    for yj in joints:
-        zm = float(np.interp(yj, ys, mid))
-        left_region = unary_union([box(-BIG, -BIG, yj - d, BIG), box(yj - d, -BIG, yj + d, zm)])
-        left = rest.intersection(left_region)
-        rest = rest.difference(left_region)
-        pieces.append(max(getattr(left, "geoms", [left]), key=lambda g: g.area))
-    pieces.append(max(getattr(rest, "geoms", [rest]), key=lambda g: g.area))
-
     parts = []
-    for n, poly in enumerate(pieces, start=1):
-        pid = f"W-WEB{n}"
-        engrave: list[np.ndarray] = []
-        for k, yj in enumerate(joints, start=1):
-            if poly.bounds[0] - Z_STEP <= yj <= poly.bounds[2] + Z_STEP:
-                text = f"J{k}"
+    k_mark = 0
+    for side, tag in ((1.0, "R"), (-1.0, "L")):
+        for p in wing.panels:
+            module = outline.intersection(module_region(project, wing, p.index, side))
+            if module.is_empty:
+                continue
+            # ділимо в системі правої половини; ліва — дзеркально
+            rest = affinity.scale(module, side, 1.0, origin=(0.0, 0.0))
+            joints = joints_by_panel[p.index]
+            pieces: list[Polygon] = []
+            for yj in joints:
                 zm = float(np.interp(yj, ys, mid))
-                side = 1.0 if poly.centroid.x > yj else -1.0
-                x0 = yj + side * (d + 2.0) - (0.0 if side > 0 else text_width(text, MARK_H))
-                strokes = [s + [x0, zm + 0.5] for s in text_strokes(text, MARK_H)]
-                if all(poly.buffer(-0.3).contains(LineString(s)) for s in strokes):
-                    engrave += strokes
-        label = fit_label(pid, poly, th, prefer="center")
-        warnings = () if label else (f"{pid}: напис не вміщується — не гравіюється",)
-        parts.append(Part2D(pid, web.id, poly, (*engrave, *label), None, warnings, 1))
+                left_region = unary_union(
+                    [box(-BIG, -BIG, yj - d, BIG), box(yj - d, -BIG, yj + d, zm)]
+                )
+                left = rest.intersection(left_region)
+                rest = rest.difference(left_region)
+                pieces.append(max(getattr(left, "geoms", [left]), key=lambda g: g.area))
+            pieces.append(max(getattr(rest, "geoms", [rest]), key=lambda g: g.area))
+            marks = []
+            for yj in joints:
+                k_mark += 1
+                marks.append((side * yj, f"J{k_mark}"))
+            base = f"W{p.index + 1}-WEB-{tag}"
+            for n, piece in enumerate(pieces, start=1):
+                poly = affinity.scale(piece, side, 1.0, origin=(0.0, 0.0))
+                pid = base if len(pieces) == 1 else f"{base}{n}"
+                engrave: list[np.ndarray] = []
+                for yj, text in marks:
+                    if poly.bounds[0] - Z_STEP <= yj <= poly.bounds[2] + Z_STEP:
+                        zm = float(np.interp(yj, ys, mid))
+                        right = 1.0 if poly.centroid.x > yj else -1.0
+                        x0 = (
+                            yj
+                            + right * (d + 2.0)
+                            - (0.0 if right > 0 else text_width(text, MARK_H))
+                        )
+                        strokes = [st + [x0, zm + 0.5] for st in text_strokes(text, MARK_H)]
+                        if all(poly.buffer(-0.3).contains(LineString(st)) for st in strokes):
+                            engrave += strokes
+                # напис — уздовж панелі (на вусі з V стінка нахилена в системі деталі)
+                ang = side * p.dihedral_deg
+                flat = affinity.rotate(poly, -ang, origin=(0.0, 0.0))
+                label = tuple(
+                    np.asarray(affinity.rotate(LineString(st), ang, origin=(0.0, 0.0)).coords)
+                    for st in fit_label(pid, flat, th, prefer="center")
+                )
+                warnings = () if label else (f"{pid}: напис не вміщується — не гравіюється",)
+                parts.append(Part2D(pid, web.id, poly, (*engrave, *label), None, warnings, 1))
     return parts

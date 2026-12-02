@@ -34,7 +34,7 @@ def test_foam800_parts_and_report(foam_dir):
     # обгортальні обшивки й борти — дзеркальні пари (скотч з одного боку листа)
     for pid in ("W1-SKIN-R", "W1-SKIN-L", "W2-SKIN-R", "W2-SKIN-L", "F-SIDE", "F-SIDE-L"):
         assert pid in placed, pid
-    assert any(p.startswith("W-WEB") for p in placed)
+    assert any("-WEB-" in p for p in placed)
     # покупні кабанчики й рамка серво — власних деталей немає
     assert not any(p.startswith(("T-HORN", "F-SERVO")) for p in placed)
 

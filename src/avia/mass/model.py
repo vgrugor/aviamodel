@@ -214,7 +214,7 @@ def _foam_wing_items(
             x, y, z = _wing_to_model(mid, pl)
             side = -1.0 if q.id.endswith("-L") else 1.0
             items.append(MassItem(q.id, "wing", _sheet_mass(project, q), (x, side * mid[1], z)))
-        elif q.id.startswith("W-WEB"):
+        elif "-WEB-" in q.id:
             yc, zc = _centroid(q)
             # X лінії стінки на розмаху |yc|
             p = next(pp for pp in wing.panels if pp.y0 - 1e-9 <= abs(yc) <= pp.y1 + 1e-9)

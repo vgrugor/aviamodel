@@ -26,7 +26,7 @@ def test_bodies_closed_and_present(foam):
     _, asm, bodies = foam
     ids = {b.id for b in bodies}
     assert {"W1-SKIN-R", "W1-SKIN-L", "W2-SKIN-R", "W2-SKIN-L"} <= ids
-    assert any(i.startswith("W-WEB") for i in ids)
+    assert any("-WEB-" in i for i in ids)
     for b in bodies:
         assert b.mesh.is_watertight and b.mesh.volume > 0, b.id
 
@@ -42,8 +42,8 @@ def test_double_break_rib_two_bodies_in_panel_planes(foam):
     )
     a = next(b for b in mine if b.id == brk.id + "a-R")
     b = next(b for b in mine if b.id == brk.id + "b-R")
-    # кожна — профіль у площині панелі на товщину ≈ t, обрізаний по площині зламу
-    full = rib.outline.area / brk.v_scale * t
+    # кожна — профіль у площині панелі на товщину t
+    full = rib.outline.area * t
     assert 0.8 * full < a.mesh.volume < 1.25 * full
     assert (
         a.mesh.intersection(b.mesh, engine="manifold").volume < 1e-3
@@ -71,18 +71,18 @@ def test_foam_model_has_no_collisions(foam):
 def test_shifted_web_collides(foam):
     _, asm, _ = foam
     moved = [
-        replace(q, outline=affinity.translate(q.outline, 0, 2.0)) if q.id.startswith("W-WEB") else q
+        replace(q, outline=affinity.translate(q.outline, 0, 2.0)) if "-WEB-" in q.id else q
         for q in asm.sheeting
     ]
     cols = find_collisions(build_bodies(replace(asm, sheeting=moved)))
     hit = {c.a for c in cols} | {c.b for c in cols}
-    assert any(h.startswith("W-WEB") for h in hit)
+    assert any("-WEB-" in h for h in hit)
 
 
 def test_foam_assembly_steps(foam):
     _, _, bodies = foam
     steps = assign_steps(bodies, construction=WingConstruction.foam_wrap)
-    assert steps["W-R03-R"] == 1 and steps["W-WEB1"] == 1
+    assert steps["W-R03-R"] == 1 and steps["W1-WEB-R"] == 1
     assert steps["W1-SKIN-R"] == 2
     assert steps["F-05"] > steps["W1-SKIN-R"]
     titles = step_titles(construction=WingConstruction.foam_wrap)
@@ -96,7 +96,9 @@ def test_web_tabs_pass_through_skin_slots(foam, monkeypatch):
     _, asm, _ = foam
     monkeypatch.setattr(B, "_web_slot_boxes", lambda asm, panel: [])
     cols = find_collisions(build_bodies(asm))
-    assert any({c.a[:5], c.b[:5]} & {"W-WEB"} and ("SKIN" in c.a or "SKIN" in c.b) for c in cols)
+    assert any(
+        ("-WEB-" in c.a or "-WEB-" in c.b) and ("SKIN" in c.a or "SKIN" in c.b) for c in cols
+    )
 
 
 def test_tip_rib_inside_skin(foam):
@@ -124,17 +126,29 @@ def test_double_root_rib_one_per_half(foam):
     assert left[1][1] == pytest.approx(0.0, abs=0.05) and left[0][1] == pytest.approx(-t, abs=0.05)
 
 
-def test_break_web_slot_matches_double_rib_footprint(foam):
-    """Проріз стінки на зламі — рівно під слід двох нервюр зламу в площині стінки (нижче
-    хорди ширший, вище — вужчий): ні зайвого зазору, ні перекриття."""
+@pytest.fixture
+def foam_no_key(example_dir):
+    p = make_foam_project(example_dir)
+    set_airfoil(example_dir, "naca2412")
+    use_purchased_horns(example_dir)
+    with (example_dir / "settings.yaml").open("a", encoding="utf-8") as f:
+        f.write("foam:\n  key_length: 0\n")
+    project = load_project(p)
+    asm = assemble(project, AirfoilLibrary.for_project(project), 3.0, 1.0)
+    return project, asm, build_bodies(asm)
+
+
+def test_break_web_slot_matches_double_rib_footprint(foam_no_key):
+    """Без ключів: проріз стінки на зламі — рівно під слід двох нервюр зламу в площині
+    стінки (нижче хорди ширший, вище — вужчий): ні зайвого зазору, ні перекриття."""
     import numpy as np
-    from shapely.geometry import LineString, Polygon
+    from shapely.geometry import LineString, Point, Polygon
     from shapely.ops import unary_union
 
     from avia.geometry import StationKind
     from avia.model3d.bodies import _wing_to_model
 
-    _, asm, bodies = foam
+    _, asm, bodies = foam_no_key
     b = {x.id: x for x in bodies}
     inv = np.linalg.inv(_wing_to_model(asm))
     st = next(s for s in asm.wing.stations if s.kind is StationKind.brk)
@@ -151,7 +165,7 @@ def test_break_web_slot_matches_double_rib_footprint(foam):
         return unary_union(polys)
 
     ribs = footprint([st.id + "a-R", st.id + "b-R"])
-    webs = footprint([k for k in b if k.startswith("W-WEB")])
+    webs = footprint([k for k in b if "-WEB-" in k])
     o = st.origin[1:3]
     en = st.e_n[1:3] / np.linalg.norm(st.e_n[1:3])
     along = np.array([en[1], -en[0]])
@@ -159,7 +173,12 @@ def test_break_web_slot_matches_double_rib_footprint(foam):
     for w in np.linspace(-3, 3, 13):
         p = o + en * w
         line = LineString([p - along * 15, p + along * 15])
-        rib_w = line.intersection(ribs).length
+        hit = line.intersection(ribs)
+        if hit.is_empty:
+            continue
+        # слід пари нервюр разом із клином між ними (торцеві нервюри відсунуті від стику)
+        ds = [line.project(Point(c)) for g in getattr(hit, "geoms", [hit]) for c in g.coords]
+        rib_w = max(ds) - min(ds)
         if rib_w < 5:
             continue  # нижче/вище нервюр (там і стінки немає або проріз нервюри)
         centre = line.interpolate(0.5, normalized=True)
@@ -170,3 +189,39 @@ def test_break_web_slot_matches_double_rib_footprint(foam):
         assert parts[0].length == pytest.approx(rib_w + cl, abs=0.1), w
         checked += 1
     assert checked >= 3
+
+
+def test_break_ribs_set_back_from_joint_plane(foam):
+    """Торцеві нервюри зламу перпендикулярні своїм панелям і не заходять за площину стику:
+    відступ joint_setback (+ зазор), між ними — клин. На плаский корінь відступу немає."""
+    import numpy as np
+
+    from avia.model3d.bodies import _wing_to_model
+    from avia.parts2d.foam_ribs import joint_setback
+
+    project, asm, bodies = foam
+    wing = asm.wing
+    b = {x.id: x for x in bodies}
+    gap = project.settings.foam.joint_rib_gap
+    root = next(s for s in wing.stations if s.kind is StationKind.root)
+    brk = next(s for s in wing.stations if s.kind is StationKind.brk)
+    assert joint_setback(project, wing, root) == 0.0  # центроплан плаский
+    sb = joint_setback(project, wing, brk)
+    assert 0.5 < sb < 3.0
+    inv = np.linalg.inv(_wing_to_model(asm))
+    inner, outer = wing.panels[brk.panel - 1], wing.panels[brk.panel]
+    n = inner.e_s + outer.e_s
+    n /= np.linalg.norm(n)
+    for suffix, sign in (("a", -1.0), ("b", 1.0)):
+        m = b[f"{brk.id}{suffix}-R"].mesh.copy()
+        m.apply_transform(inv)
+        dist = sign * (m.vertices - brk.origin) @ n
+        assert dist.min() == pytest.approx(gap, abs=0.05), suffix  # торкається лише зазором
+    # контур — профіль панелі, не розтягнутий під бісектрису
+    from avia.parts2d.foam_ribs import foam_rib_body
+
+    body, _ = foam_rib_body(project, wing, brk, stretch=False)
+    rib = next(r for r in asm.ribs if r.id == brk.id)
+    assert rib.outline.bounds[3] - rib.outline.bounds[1] == pytest.approx(
+        body.bounds[3] - body.bounds[1], abs=0.01
+    )

@@ -20,6 +20,7 @@ from shapely.geometry import box
 from ..config.models import RodMaterial, SheetMaterial, StripMaterial, WingConstruction
 from ..geometry import StationKind, StripRole
 from ..parts2d import Part2D
+from ..parts2d.foam_ribs import is_joint_rib, joint_rib_sides, joint_setback
 from ..parts2d.sheeting import dbox_station_curves
 from ..sizing import Assembly
 
@@ -76,8 +77,12 @@ def _extrude(
     for x0 in xs:
         piece = part.outline.intersection(box(x0, miny - 1, x0 + BEND_SLICE, maxy + 1))
         for poly in getattr(piece, "geoms", [piece]):
-            if poly.geom_type == "Polygon" and poly.area > 1e-6:
-                pieces.append(_extrude_flat(poly, t, mapping))
+            if poly.geom_type == "Polygon" and poly.area > 1e-3:
+                m = _extrude_flat(poly, t, mapping)
+                if not m.is_volume:
+                    # майже вироджені вершини на скошеному краю (торець модуля стінки)
+                    m = _extrude_flat(poly.simplify(0.01).buffer(0), t, mapping)
+                pieces.append(m)
     return trimesh.boolean.union(pieces, engine="manifold")
 
 
@@ -520,36 +525,30 @@ def _foam_wing_bodies(asm: Assembly) -> list[Body]:
     for part in asm.ribs:
         st = stations[part.id[:5]]
         t = _thickness(asm, part)
-        if st.kind is StationKind.brk:
-            # подвійна нервюра зламу: дві склеєні нервюри, кожна в площині своєї панелі
-            # (між ними на зламі V — клин), а не одна товста в бісекторній площині
-            inner, outer = asm.wing.panels[st.panel - 1], asm.wing.panels[st.panel]
-            n_bis = inner.e_s + outer.e_s
-            n_bis /= np.linalg.norm(n_bis)
-            for pan, sgn, suffix in ((inner, -1.0, "a"), (outer, 1.0, "b")):
+        if is_joint_rib(st):
+            # торцеві нервюри стику (modular-wing): кожна перпендикулярна своїй панелі й
+            # відсунута від площини стику на joint_setback — між парою клин з клеєм
+            sb = joint_setback(project, wing, st)
+            sides = joint_rib_sides(wing, st)
+            for (e_n, e_in, _m), suffix in zip(
+                sides, ("a", "b") if len(sides) == 2 else ("",), strict=True
+            ):
 
-                def mapping(v: Array, st=st, pan=pan, sgn=sgn, t=t) -> Array:  # noqa: ANN001
-                    w = v[:, 1:2] / st.v_scale  # профіль у площині панелі
-                    depth = v[:, 2:3] * (t + 1.0) / t - 1.0  # від −1 мм за площиною зламу до t
-                    return st.origin + v[:, :1] * _E_X + w * pan.e_n + sgn * depth * pan.e_s
+                def mapping(v: Array, st=st, e_n=e_n, e_in=e_in, sb=sb) -> Array:  # noqa: ANN001
+                    return st.origin + v[:, :1] * _E_X + v[:, 1:2] * e_n + (sb + v[:, 2:3]) * e_in
 
                 mesh = _extrude(part, t, mapping)
-                # склеєні нервюри стикаються по площині зламу (бісекторній): нижче хорди
-                # вони інакше перекривалися б, вище — між ними клиноподібна щілина з клеєм
-                mesh = trimesh.boolean.intersection(
-                    [mesh, _halfspace(st.origin, sgn * n_bis)], engine="manifold"
-                )
                 mesh.apply_transform(w2m)
                 out += _pair(
                     Body(part.id + suffix, part.id, "rib", "wing", part.material, mesh),
-                    part.quantity // 2,
+                    part.quantity // len(sides),
                 )
             continue
         n = np.cross(_E_X, st.e_n)  # усередину крила (до кореня) для правої половини
         # кінцева нервюра — усередині обшивки: її зовнішня грань на краю обшивки (площині
         # станції), а не середина (інакше половина товщини виступала б назовні)
         # подвійна коренева: права — від площини кореня назовні, ліва — її дзеркало
-        shift = {StationKind.tip: 0.0, StationKind.root: t}.get(st.kind, t / 2)
+        shift = 0.0 if st.kind is StationKind.tip else t / 2
 
         def mapping(v: Array, st=st, n=n, shift=shift) -> Array:  # noqa: ANN001
             return st.origin + v[:, :1] * _E_X + v[:, 1:2] * st.e_n + (v[:, 2:3] - shift) * n
@@ -581,7 +580,7 @@ def _foam_wing_bodies(asm: Assembly) -> list[Body]:
         out += [right, Body(pid + "-L", pid + "-L", "sheeting", "wing", skin.id, left_mesh)]
 
     for part in asm.sheeting:
-        if not part.id.startswith("W-WEB"):
+        if "-WEB-" not in part.id:
             continue
         t_web = _thickness(asm, part)
 

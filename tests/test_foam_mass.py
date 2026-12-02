@@ -25,7 +25,7 @@ def test_foam_wing_items_are_parts_not_estimates(asm):
     wing = [i for i in items.values() if i.group == "wing"]
     assert not any(i.estimate for i in wing)
     assert {"W1-SKIN-R", "W1-SKIN-L", "W2-SKIN-R", "W2-SKIN-L"} <= set(items)
-    assert any(k.startswith("W-WEB") for k in items)
+    assert any("-WEB-" in k for k in items)
     m = project.materials["xps-3"]
     skin = next(q for q in a.sheeting if q.id == "W1-SKIN-R")
     assert items["W1-SKIN-R"].mass == pytest.approx(

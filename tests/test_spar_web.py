@@ -12,11 +12,15 @@ from avia.geometry import StationKind, build_wing
 from avia.nesting import usable_sheet
 from avia.parts2d.spar_web import Z_STEP, build_spar_web_parts, web_profile
 
+NO_KEY = "foam:\n  key_length: 0\n"
 
-def build(d: Path, settings: str | None = None):
+
+def build(d: Path, settings: str | None = None, bed: tuple[float, float] | None = None):
     p = make_foam_project(d)
     data = yaml.safe_load(p.read_text(encoding="utf-8"))
     data["wing"]["root_airfoil"] = "naca2412"
+    if bed:
+        data["laser"]["bed"] = {"x": bed[0], "y": bed[1]}
     p.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
     if settings:
         (d / "settings.yaml").write_text(settings, encoding="utf-8")
@@ -53,34 +57,77 @@ def test_pieces_fit_laser_zone(webs):
         assert min(maxx - minx, maxy - miny) <= h and max(maxx - minx, maxy - miny) <= w
 
 
-def test_joints_away_from_skin_joints_and_ribs(webs):
+def test_modules_one_per_panel_and_half(webs):
+    """Стінка ріжеться по стиках обшивки: модуль на кожну панель кожної половини."""
     project, wing, parts = webs
+    ids = sorted(p.id for p in parts)
+    assert ids == sorted(f"W{n}-WEB-{s}" for n in (1, 2) for s in "RL")
+    k = project.settings.foam.key_length
+    for p in parts:
+        pan = wing.panels[int(p.id[1]) - 1]
+        y0, y1 = sorted(abs(v) for v in (p.outline.bounds[0], p.outline.bounds[2]))
+        # біля кореня й зламу — кишеня під ключ, на законцівці — до кінця
+        assert y0 >= pan.y0 + 0.8 * k
+        assert y1 <= pan.y1 + 3
+        if pan.index == 0:
+            assert y1 <= pan.y1 - 0.8 * k
+        assert (p.outline.bounds[0] > 0) == p.id.endswith("R")
+
+
+def test_no_web_in_pockets(webs):
+    """Біля кореня й зламу на key_length стінки немає; трохи далі — є."""
+    from avia.parts2d.spar_web import web_point
+
+    project, wing, parts = webs
+    whole = unary_union([p.outline for p in parts])
+    k = project.settings.foam.key_length
+    for pan in wing.panels:
+        ends = [0.0] + ([pan.length] if pan.index < len(wing.panels) - 1 else [])
+        for s0 in ends:
+            for dist, inside in ((k - 2, False), (5.0, False), (k + 3, True)):
+                s = s0 + dist if s0 == 0 else s0 - dist
+                pt = web_point(wing, pan.index, s / pan.length, 0.0)
+                for sign in (1, -1):
+                    assert whole.contains(Point(sign * pt[1], pt[2])) == inside, (pan.index, s)
+
+
+def test_z_joints_inside_module(example_dir):
+    """Модуль довший за поле лазера — Z-стики всередині модуля, далеко від стиків обшивки й
+    нервюр; частини стикаються по Z-лінії."""
+    project, wing, parts = build(example_dir, bed=(170, 170))
     offset = project.settings.foam.spar_joint_offset
-    skin_joints = [0.0] + [s.y for s in wing.stations if s.kind is StationKind.brk]
-    skin_joints += [-y for y in skin_joints]
-    rib_ys = [s.y for s in wing.stations] + [-s.y for s in wing.stations]
-    ordered = sorted(parts, key=lambda p: p.outline.bounds[0])
-    for a, b in zip(ordered, ordered[1:], strict=False):
-        seam = a.outline.intersection(b.outline)  # дотик уздовж Z-лінії
-        yj = seam.centroid.x
-        assert all(abs(yj - j) >= offset for j in skin_joints)
-        assert all(abs(yj - r) > Z_STEP / 2 for r in rib_ys)
-        assert seam.length > 0  # частини стикаються (Z-лінія)
+    rib_ys = [s.y for s in wing.stations]
+    w1 = sorted(
+        (p for p in parts if p.id.startswith("W1-WEB-R")), key=lambda p: p.outline.bounds[0]
+    )
+    assert [p.id for p in w1] == ["W1-WEB-R1", "W1-WEB-R2"]
+    seam = w1[0].outline.intersection(w1[1].outline)
+    assert seam.length > 0
+    yj = seam.centroid.x
+    assert abs(yj) >= offset and abs(wing.panels[0].y1 - yj) >= offset
+    assert all(abs(yj - r) > Z_STEP / 2 for r in rib_ys)
+    w, h = usable_sheet(project.materials["xps-4.5"], project.spec.laser.bed)
+    for p in parts:
+        minx, miny, maxx, maxy = p.outline.bounds
+        assert min(maxx - minx, maxy - miny) <= h and max(maxx - minx, maxy - miny) <= w
 
 
 def test_interlock_slots_complement_ribs(webs):
     project, wing, parts = webs
     whole = unary_union([p.outline for p in parts])
-    for _st, y, lo, mid, hi, ylo, yhi, _en in web_profile(project, wing):
-        if y > wing.half_span - 5:
-            continue  # законцівка — край стінки
+    from avia.parts2d.spar_web import in_pocket
+
+    for st, y, lo, mid, hi, ylo, yhi, _en in web_profile(project, wing):
+        if y > wing.half_span - 5 or in_pocket(project, wing, st):
+            continue  # законцівка — край стінки; у кишені стінки немає
         # уздовж нервюри (на вусі вона нахилена): нижче середини — проріз, вище — стінка є
         assert not whole.contains(Point(0.5 * (ylo + y), 0.5 * (lo + mid)))
         assert whole.contains(Point(0.5 * (y + yhi), 0.5 * (mid + hi)))
 
 
-def test_break_slot_is_double_width(webs):
-    project, wing, parts = webs
+def test_break_slot_is_double_width(example_dir):
+    """Без ключів (key_length = 0) стінка доходить до стику, прорізи — під подвійні нервюри."""
+    project, wing, parts = build(example_dir, NO_KEY)
     whole = unary_union([p.outline for p in parts])
     t = project.materials["xps-4.5"].thickness.measured
     brk = next(row for row in web_profile(project, wing) if row[0].kind is StationKind.brk)
@@ -95,7 +142,7 @@ def test_break_slot_is_double_width(webs):
 
 def test_impossible_split_reports(example_dir):
     with pytest.raises(ValueError, match="неможливо поділити"):
-        build(example_dir, "foam:\n  spar_joint_offset: 400\n")
+        build(example_dir, "foam:\n  spar_joint_offset: 400\n", bed=(170, 170))
 
 
 # ---------------------------------------------------------- виступи стінки (задача 11)
@@ -170,7 +217,10 @@ def test_web_end_fills_tip_rib_slot(webs):
     n = np.array([en[1], -en[0]])
     n = n if n[0] > 0 else -n  # назовні від кореня
     for sign in (1.0, -1.0):  # обидві законцівки
-        pts = np.array(whole.exterior.coords) * [sign, 1.0]
+        side = unary_union(
+            [p.outline for p in parts if p.id.startswith(f"W2-WEB-{'R' if sign > 0 else 'L'}")]
+        )
+        pts = np.array(side.exterior.coords) * [sign, 1.0]
         rel = pts - [y, mid]
         assert (rel @ n).max() == pytest.approx(0.0, abs=0.05)  # кінець — на грані нервюри
         # верхня половина — суцільна на всю товщину нервюри
@@ -198,12 +248,18 @@ def test_web_tab_in_every_bay_without_joint(webs):
 
     project, wing, parts = webs
     ys = _tab_ys(wing, web_tabs(project, wing))
+    from avia.parts2d.spar_web import pocket_range
+
     rib_ys = sorted(s.y for s in wing.stations)
     joints = [abs(j) for j in _joints(parts)]
+    webs_y = [pocket_range(project, wing, p.index) for p in wing.panels]
+    room = project.settings.foam.spar_tab_length + 10
     for a, b in zip(rib_ys, rib_ys[1:], strict=False):
         inside = [y for y in ys if a < y < b]
         assert len(inside) <= 1
-        if not any(a < j < b for j in joints):
+        # проліт з достатньою ділянкою стінки (поза кишенею)
+        free = max(min(b, y1) - max(a, y0) for y0, y1 in webs_y)
+        if free >= room and not any(a < j < b for j in joints):
             assert len(inside) == 1, (a, b)
 
 
@@ -226,11 +282,11 @@ def test_web_tab_shifted_off_joint_in_long_bay(example_dir):
         assert all(abs(y - j) >= fs.spar_tab_length / 2 + Z_STEP / 2 for j in joints)
 
 
-def test_root_slot_fits_double_rib(webs):
+def test_root_slot_fits_double_rib(example_dir):
     """Проріз стінки біля кореня — під дві нервюри (−t…+t), нижня половина."""
     import numpy as np
 
-    project, wing, parts = webs
+    project, wing, parts = build(example_dir, NO_KEY)
     whole = unary_union([p.outline for p in parts])
     st, y, lo, mid, hi, *_ = web_profile(project, wing)[0]
     t = project.materials["xps-4.5"].thickness.measured
@@ -238,3 +294,23 @@ def test_root_slot_fits_double_rib(webs):
     for yq in np.linspace(-t + 0.3, t - 0.3, 5):
         assert not whole.contains(Point(yq, zq))
     assert whole.contains(Point(t + 1.5, zq)) and whole.contains(Point(-t - 1.5, zq))
+
+
+def test_end_ribs_have_no_web_slot(webs):
+    """Торцеві нервюри (корінь, злам) — у кишені під ключ: без прорізу «у замок»; проміжні
+    поза кишенею — з прорізом."""
+    from avia.parts2d import build_rib_parts
+    from avia.parts2d.foam_ribs import foam_rib_body, web_slot_bounds
+    from avia.parts2d.spar_web import in_pocket
+
+    project, wing, _ = webs
+    ribs = {r.id: r for r in build_rib_parts(project, wing)}
+    for st in wing.stations:
+        body, u = foam_rib_body(project, wing, st)
+        _, mid, hi = web_slot_bounds(body, u)
+        slot = Point(u, 0.5 * (mid + hi))  # верхня половина на лінії стінки
+        has_slot = not ribs[st.id].outline.contains(slot)
+        if st.kind in (StationKind.root, StationKind.brk):
+            assert in_pocket(project, wing, st) and not has_slot, st.id
+        elif st.kind is StationKind.fill and not in_pocket(project, wing, st):
+            assert has_slot, st.id

@@ -50,19 +50,18 @@ def test_foam_groups(free):
     assert all(q.id.startswith("F-") for q in groups["F"])
 
 
-def test_web_pieces_go_where_most_of_their_length_is(free):
+def test_web_modules_go_to_their_group(free):
+    """Стінка ріжеться по модулях панелей — кожна частина у групу свого модуля."""
     asm, groups = free
-    where = {q.id: g for g, parts in groups.items() for q in parts if q.id.startswith("W-WEB")}
-    assert set(where) == {q.id for q in asm.sheeting if q.id.startswith("W-WEB")}
-    for q in asm.sheeting:
-        if not q.id.startswith("W-WEB"):
-            continue
-        y0, y1 = q.outline.bounds[0], q.outline.bounds[2]
-        spans = {}
-        for p in asm.wing.panels:
-            spans[f"W{p.index + 1}-R"] = max(0, min(y1, p.y1) - max(y0, p.y0))
-            spans[f"W{p.index + 1}-L"] = max(0, min(y1, -p.y0) - max(y0, -p.y1))
-        assert where[q.id] == max(spans, key=spans.get), q.id
+    where = {q.id: g for g, parts in groups.items() for q in parts if "-WEB-" in q.id}
+    assert set(where) == {q.id for q in asm.sheeting if "-WEB-" in q.id}
+    for pid, g in where.items():
+        n, side = pid[1], pid.split("-WEB-")[1][0]
+        assert g == f"W{n}-{side}", pid
+        q = next(q for q in asm.sheeting if q.id == pid)
+        pan = asm.wing.panels[int(n) - 1]
+        ymid = abs(q.outline.centroid.x)
+        assert pan.y0 <= ymid <= pan.y1, pid
 
 
 def test_built_up_wing_is_one_group():
