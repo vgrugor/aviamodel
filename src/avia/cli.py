@@ -31,6 +31,7 @@ from .parts2d import (
     make_rib,
     make_tab_sample,
 )
+from .parts2d.joint_lift import joint_lifts
 from .sizing import run_sizing
 from .structure.dowels import check_dowels, dowel_warnings
 from .structure.joint_keys import check_joint_keys, key_warnings
@@ -250,6 +251,13 @@ def _design(args: argparse.Namespace) -> int:
         bodies, [(s.pattern, s.step) for s in order.steps], spec.wing.construction, spec.free_flight
     )
     titles = step_titles(order.titles, spec.wing.construction, spec.free_flight)
+    lifts = joint_lifts(asm.wing) if spec.wing.construction.value == "foam_wrap" else []
+    if lifts and 3 in titles and 3 not in (order.titles or {}):
+        titles[3] += (
+            " ("
+            + "; ".join(f"{j.raised} над столом: ПК {j.le:.0f} мм, ЗК {j.te:.0f} мм" for j in lifts)
+            + ")"
+        )
     glb = write_model(out, result.project, bodies, steps, titles, collisions)
     viewer = write_viewer(out, glb, spec.name)
     print(f"  3D: {len(bodies)} тіл, {len(set(steps.values()))} кроків збирання → {glb}")
@@ -305,6 +313,7 @@ def _write_summary(  # noqa: ANN001
     """out/summary.json — підсумок для інтерфейсу (``avia serve``): критерії, попередження,
     поради, основні числа."""
     import json
+    from dataclasses import asdict
 
     st = result.state
     data = {
@@ -329,6 +338,9 @@ def _write_summary(  # noqa: ANN001
         "v_design": float(st.aero.v_design),
         "l_over_d": float(st.aero.l_over_d),
         "collisions": [{"a": c.a, "b": c.b, "depth": float(c.depth)} for c in collisions],
+        "joint_lifts": [asdict(j) for j in joint_lifts(result.state.assembly.wing)]
+        if result.project.spec.wing.construction.value == "foam_wrap"
+        else [],
         "warnings": warnings,
         "suggestions": list(result.suggestions),
         "calibration": {

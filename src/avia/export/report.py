@@ -121,6 +121,34 @@ def _kpi(value: str, label: str) -> str:
     return f'<div class="kpi"><b>{value}</b><span>{e(label)}</span></div>'
 
 
+def _assembly_order(wing) -> str:  # noqa: ANN001
+    """Порядок склеювання модулів і висота кінця крила (modular-wing/04)."""
+    from ..parts2d.joint_lift import joint_lifts
+
+    lifts = joint_lifts(wing)
+    out = (
+        "<li><b>Склеювання модулів</b> (кожен модуль спершу зібраний і обклеєний окремо): "
+        "<ol><li>намастіть ключ стику й кишені — ключ вклеюється в кишені <b>обох</b> модулів "
+        "одночасно;</li><li>склейте торці обшивки й торцеві нервюри (клин між нервюрами "
+        "заповнить клей);</li><li>поки клей не схопився — перевірте висоту кінця крила (нижче);"
+        "</li><li>після висихання — скотч через стик зверху й знизу.</li></ol></li>"
+    )
+    if lifts:
+        out += (
+            "<li>Висота кінця: внутрішня частина лежить нижньою поверхнею на столі (хорди "
+            "горизонтально), від столу до нижньої поверхні кінцевої нервюри піднятої частини:"
+            "<ul>"
+            + "".join(
+                f"<li>стик {j.joint} (ключ {j.key}, кут {j.angle:g}°): лежить {j.lying}, "
+                f"піднята {j.raised} — передня кромка <b>{j.le:.0f} мм</b>, задня "
+                f"<b>{j.te:.0f} мм</b></li>"
+                for j in lifts
+            )
+            + "</ul></li>"
+        )
+    return out
+
+
 def _table(head: list[str], rows: list[list[str]], numeric: set[int] = frozenset()) -> str:
     th = "".join(
         f"<th{' style=text-align:right' if i in numeric else ''}>{e(h)}</th>"
@@ -471,6 +499,7 @@ def write_report(out: Path, data: ReportData) -> Path:
                 for st in asm.wing.stations
                 if (sb := joint_setback(r.project, asm.wing, st)) > 0
             )
+            + _assembly_order(asm.wing)
             + (
                 f"<li>Проміжні нервюри мають виступи {fs.rib_tab_length:g} мм зверху й знизу — "
                 "обшивка надягається на них наскрізними пазами (виступи урівень з поверхнею); "

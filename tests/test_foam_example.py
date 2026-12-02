@@ -37,6 +37,11 @@ def test_foam800_parts_and_report(foam_dir):
     assert any("-WEB-" in p for p in placed)
     assert "W-KEY0" in placed  # ключ стику (modular-wing)
     assert "Стики панелей (ключі)" in page and "зминання кишені" in page
+    assert "Склеювання модулів" in page and "Висота кінця" in page
+    import json
+
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
+    assert summary["joint_lifts"] and summary["joint_lifts"][0]["le"] > 0
     # покупні кабанчики й рамка серво — власних деталей немає
     assert not any(p.startswith(("T-HORN", "F-SERVO")) for p in placed)
 
