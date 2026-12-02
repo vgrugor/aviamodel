@@ -137,7 +137,63 @@ def build_fuselage_parts(project: Project, fg: FuselageGeometry) -> list[Part2D]
     if fg.stab_x0 > fg.wing_chord + 10:
         parts.append(plan_plate("F-DECK", deck_m, fg.wing_chord, fg.stab_x0, fg.s_top, 0.0))
     parts.append(plan_plate("F-HATCH", deck_m, fg.x_nose, 0.0, fg.s_top, 0.0))
+    loc = wing_locator(project, fg, former_m, text_h)
+    if loc is not None:
+        parts.append(loc)
     return parts
+
+
+LOCATOR_ID = "W-LOC"
+
+
+def locator_span(project: Project, fg: FuselageGeometry) -> tuple[float, float, float] | None:
+    """(x0, x1, ширина) фіксатора крила або None — шпангоутів під ПК і ЗК немає.
+
+    Торці — на грані шпангоутів під ПК і ЗК крила мінус зазор; ширина — найменший
+    внутрішній просвіт між бортами з дублерами на цій ділянці мінус зазор з кожного боку."""
+    fs = project.settings.fuselage
+    le = [f for f in fg.formers if f.kind is FormerKind.wing_le]
+    te = [f for f in fg.formers if f.kind is FormerKind.wing_te]
+    if not le or not te:
+        return None
+    former_t = _sheet(project, project.spec.fuselage.materials.former).thickness.measured
+    cl = fs.wing_locator_clearance
+    x0 = le[0].x + former_t / 2 + cl
+    x1 = te[0].x - former_t / 2 - cl
+    xs = np.linspace(x0, x1, 41)
+    inner = min(float(fg.width(xx)) - 2 * fg.wall(float(xx)) for xx in xs)
+    return x0, x1, inner - 2 * cl
+
+
+def wing_locator(
+    project: Project, fg: FuselageGeometry, m: SheetMaterial, text_h: float
+) -> Part2D | None:
+    """Фіксатор крила W-LOC (wing-locator/01): горизонтальна пластина під коренем крила.
+
+    Приклеюється до нижньої поверхні крила (згинається по ложементу), западає між борти й
+    упирається торцями в шпангоути під ПК і ЗК. Контур — у розгортці верхнього краю борту
+    (``s_top``, як палуба), Y — від осі фюзеляжу."""
+    from ..config.models import WingConstruction
+
+    # лише крило з XPS (foam_wrap): у наборного крила кореневі нервюри й накладки V
+    # заходять у ложемент
+    if (
+        not project.settings.fuselage.wing_locator
+        or project.spec.wing.construction is not WingConstruction.foam_wrap
+    ):
+        return None
+    span = locator_span(project, fg)
+    if span is None:
+        return None
+    x0, x1, w = span
+    if w <= 1.0 or x1 <= x0:
+        return None
+    s0, s1 = float(fg.s_top(x0)), float(fg.s_top(x1))
+    r = min(1.0, 0.25 * w)
+    poly = box(s0 + r, -w / 2 + r, s1 - r, w / 2 - r).buffer(r, quad_segs=4)
+    label = fit_label(LOCATOR_ID, poly, text_h, prefer="center")
+    warnings = () if label else (f"{LOCATOR_ID}: напис не вміщується — не гравіюється",)
+    return Part2D(LOCATOR_ID, m.id, poly, label, None, warnings, 1)
 
 
 def _former(

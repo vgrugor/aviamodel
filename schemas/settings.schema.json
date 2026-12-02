@@ -349,6 +349,17 @@
           "description": "Сумарний натяг гумок кріплення крила на одній паличці, Н (≈ 3 офісні гумки).",
           "exclusiveMinimum": 0,
           "type": "number"
+        },
+        "wing_locator": {
+          "default": true,
+          "description": "Фіксатор крила W-LOC: пластина під коренем крила між бортами й шпангоутами під\nПК і ЗК — задає положення крила й не дає йому зсуватися (wing-locator).",
+          "type": "boolean"
+        },
+        "wing_locator_clearance": {
+          "default": 0.5,
+          "description": "Зазор фіксатора крила до шпангоутів і бортів з кожного боку, мм.",
+          "minimum": 0,
+          "type": "number"
         }
       },
       "type": "object"

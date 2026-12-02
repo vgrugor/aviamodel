@@ -80,7 +80,8 @@ def assign_groups(asm) -> dict[str, list[Part2D]]:  # noqa: ANN001 — sizing.As
     for part in asm.tail_parts:
         put(TAIL if part.id.startswith("T-") else FUSELAGE, part, part.quantity)
     for part in asm.fuselage_parts:
-        put(FUSELAGE, part, part.quantity)
+        # фіксатор крила клеїться під корінь крила — у групу W1-R (wing-locator)
+        put(wing_group(0, "R") if part.id == "W-LOC" else FUSELAGE, part, part.quantity)
     return dict(out)
 
 

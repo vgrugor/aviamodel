@@ -323,10 +323,19 @@ def _fuselage_bodies(asm: Assembly) -> list[Body]:
                 return np.column_stack([x, v[:, 1], fg.top_edge(x) + v[:, 2]])
 
             kind = "plate"
+        elif part.id == "W-LOC":
+            # фіксатор крила — під нижньою поверхнею крила (ложемент), між бортами
+
+            def mapping(v: Array, t=t) -> Array:  # noqa: ANN001
+                x = fg.x_of_s_top(v[:, 0])
+                return np.column_stack([x, v[:, 1], fg.top_edge(x) - t + v[:, 2]])
+
+            kind = "plate"
         else:
             continue
         mesh = _extrude(part, t, mapping, bent=kind in ("side", "doubler", "pad", "plate"))
-        out += _pair(Body(part.id, part.id, kind, "fuselage", part.material, mesh), part.quantity)
+        group = "wing" if part.id == "W-LOC" else "fuselage"
+        out += _pair(Body(part.id, part.id, kind, group, part.material, mesh), part.quantity)
     return out
 
 

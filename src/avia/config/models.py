@@ -71,6 +71,11 @@ class FuselageSettings(Strict):
     dowel_drop: Positive
     band_tension: Positive = 15.0
     """Сумарний натяг гумок кріплення крила на одній паличці, Н (≈ 3 офісні гумки)."""
+    wing_locator: bool = True
+    """Фіксатор крила W-LOC: пластина під коренем крила між бортами й шпангоутами під
+    ПК і ЗК — задає положення крила й не дає йому зсуватися (wing-locator)."""
+    wing_locator_clearance: Annotated[float, Field(ge=0)] = 0.5
+    """Зазор фіксатора крила до шпангоутів і бортів з кожного боку, мм."""
 
 
 class ThicknessRule(Strict):

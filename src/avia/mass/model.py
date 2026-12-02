@@ -253,6 +253,13 @@ def fuselage_items(project: Project, fg: FuselageGeometry, parts: list[Part2D]) 
         elif part.id in ("F-DECK", "F-HATCH"):
             x = float(fg.x_of_s_top(a))
             pos = (x, 0.0, float(fg.top_edge(x)) + fg.deck_t / 2)
+        elif part.id == "W-LOC":
+            # фіксатор крила — приклеєний під коренем крила
+            x = float(fg.x_of_s_top(a))
+            t = project.materials[part.material].thickness.measured  # type: ignore[union-attr]
+            pos = (x, 0.0, float(fg.top_edge(x)) - t / 2)
+            items.append(MassItem(part.id, "wing", _sheet_mass(project, part), pos))
+            continue
         else:
             continue
         items.append(MassItem(part.id, "fuselage", _sheet_mass(project, part), pos))
