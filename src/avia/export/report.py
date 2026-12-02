@@ -121,6 +121,28 @@ def _kpi(value: str, label: str) -> str:
     return f'<div class="kpi"><b>{value}</b><span>{e(label)}</span></div>'
 
 
+def _locator_note(asm) -> str:  # noqa: ANN001
+    """Фіксатор крила W-LOC (wing-locator/02): розміри й шпангоути, у які він упирається."""
+    from ..geometry import FormerKind
+    from ..parts2d.fuselage import LOCATOR_ID
+
+    part = next((q for q in asm.fuselage_parts if q.id == LOCATOR_ID), None)
+    if part is None:
+        return ""
+    fg = asm.fuselage
+    le = next(f.id for f in fg.formers if f.kind is FormerKind.wing_le)
+    te = next(f.id for f in fg.formers if f.kind is FormerKind.wing_te)
+    minx, miny, maxx, maxy = part.outline.bounds
+    t = asm.project.materials[part.material].thickness.measured
+    return (
+        f"<li><b>Фіксатор крила {LOCATOR_ID}</b> ({maxx - minx:.0f} × {maxy - miny:.0f} мм, "
+        f"{t:g} мм): покладіть зібране крило на ложемент, підсуньте пластину знизу між "
+        f"бортами — торцями вона упирається в шпангоути {le} і {te} — і приклейте до нижньої "
+        "поверхні крила по кореневому стику (пластина згинається по профілю). Тепер крило "
+        "стає на фюзеляж лише в одному положенні й не зсувається вперед-назад і вбік.</li>"
+    )
+
+
 def _assembly_order(wing) -> str:  # noqa: ANN001
     """Порядок склеювання модулів і висота кінця крила (modular-wing/04)."""
     from ..parts2d.joint_lift import joint_lifts
@@ -502,6 +524,7 @@ def write_report(out: Path, data: ReportData) -> Path:
                 if (sb := joint_setback(r.project, asm.wing, st)) > 0
             )
             + _assembly_order(asm.wing)
+            + _locator_note(asm)
             + (
                 f"<li>Проміжні нервюри мають виступи {fs.rib_tab_length:g} мм зверху й знизу — "
                 "обшивка надягається на них наскрізними пазами (виступи урівень з поверхнею); "

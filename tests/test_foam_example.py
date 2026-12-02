@@ -38,6 +38,7 @@ def test_foam800_parts_and_report(foam_dir):
     assert "W-KEY0" in placed  # ключ стику (modular-wing)
     assert "Стики панелей (ключі)" in page and "зминання кишені" in page
     assert "Склеювання модулів" in page and "Висота кінця" in page
+    assert "Фіксатор крила W-LOC" in page and "W-LOC" in placed
     import json
 
     summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))
