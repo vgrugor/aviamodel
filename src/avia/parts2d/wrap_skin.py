@@ -126,7 +126,7 @@ def tab_slots(
 ) -> list[Polygon]:
     """Наскрізні пази під виступи нервюр у системі розгортки (a2 — перша станція панелі,
     b2 — остання)."""
-    from .foam_ribs import tab_range
+    from .foam_ribs import tab_ranges
 
     wm = project.spec.wing.materials
     skin = project.materials[wm.skin]
@@ -135,17 +135,18 @@ def tab_slots(
     y0, y1 = sts[0].y, sts[-1].y
     out = []
     for st in sts[1:-1]:
-        r = tab_range(project, wing, st)
-        if r is None:
-            continue
         rib = project.materials[wm.heavy_rib if st.heavy else wm.rib]
         assert isinstance(rib, SheetMaterial)
         w = rib.thickness.measured + cl
         t = (st.y - y0) / (y1 - y0)
         curve = wrap_curve_2d(st)
         le = N_SIDE - 1
-        u0, u1 = r[0] - cl / 2, r[1] + cl / 2
-        for lo, hi in ((0, le), (le, len(curve) - 1)):  # низ, верх
+        for r, (lo, hi) in (
+            (r, side)
+            for r in tab_ranges(project, wing, st)
+            for side in ((0, le), (le, len(curve) - 1))
+        ):  # низ, верх
+            u0, u1 = r[0] - cl / 2, r[1] + cl / 2
             k0, k1 = sorted((_index_at_u(curve, lo, hi, u0), _index_at_u(curve, lo, hi, u1)))
             ks = np.linspace(k0, k1, 6)
             side_a, side_b = [], []
@@ -156,6 +157,57 @@ def tab_slots(
                 side_a.append(c - d * w / 2)
                 side_b.append(c + d * w / 2)
             out.append(Polygon(np.vstack([side_a, side_b[::-1]])).buffer(0))
+    return out
+
+
+def end_notches(
+    project: Project,
+    wing: WingGeometry,
+    panel: int,
+    sts: list[RibStation],
+    a3: np.ndarray,
+    b3: np.ndarray,
+    a2: np.ndarray,
+    b2: np.ndarray,
+) -> list[Polygon]:
+    """Відкриті вирізи від краю обшивки під виступи торцевих нервюр стику (modular-wing/02).
+
+    Торцева нервюра перпендикулярна панелі й відсунута від площини стику (край обшивки) на
+    ``joint_setback``; закритий паз лишив би до краю 0.3–2.5 мм піни, тож виріз відкритий:
+    від краю (з запасом за край) до внутрішньої грані нервюри + посадка, уздовж твірних
+    розгортки (вони зберігають довжину)."""
+    from .foam_ribs import is_joint_rib, joint_setback, tab_ranges
+
+    wm = project.spec.wing.materials
+    skin = project.materials[wm.skin]
+    rib = project.materials[wm.heavy_rib]
+    assert isinstance(skin, SheetMaterial) and isinstance(rib, SheetMaterial)
+    cl = skin.laser.fit_clearance
+    p = wing.panels[panel]
+    out = []
+    ends = [(sts[0], a3, b3, a2, b2, p.e_s)]
+    if panel < len(wing.panels) - 1:
+        ends.append((sts[-1], b3, a3, b2, a2, -p.e_s))
+    for st, e3, f3, e2, f2, e_in in ends:
+        if not is_joint_rib(st):
+            continue
+        depth = joint_setback(project, wing, st) + rib.thickness.measured + cl
+        curve = wrap_curve_2d(st)
+        le = N_SIDE - 1
+        for r in tab_ranges(project, wing, st):
+            u0, u1 = r[0] - cl / 2, r[1] + cl / 2
+            for lo, hi in ((0, le), (le, len(curve) - 1)):  # низ, верх
+                k0, k1 = sorted((_index_at_u(curve, lo, hi, u0), _index_at_u(curve, lo, hi, u1)))
+                inner, outer = [], []
+                for k in np.linspace(k0, k1, 6):
+                    e, f = _at(e3, k), _at(f3, k)
+                    g = (f - e) / np.linalg.norm(f - e)
+                    s = (depth - float(np.dot(e - st.origin, e_in))) / float(np.dot(g, e_in))
+                    e2k, f2k = _at(e2, k), _at(f2, k)
+                    d2 = (f2k - e2k) / np.linalg.norm(f2k - e2k)
+                    outer.append(e2k - d2 * 1.0)  # за край — виріз відкритий
+                    inner.append(e2k + d2 * s)
+                out.append(Polygon(np.vstack([outer, inner[::-1]])).buffer(0))
     return out
 
 
@@ -256,8 +308,10 @@ def build_wrap_skin_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
             b2[:, 1] *= -1
 
         poly = Polygon(np.vstack([a2, b2[::-1]])).buffer(0)
-        slots = tab_slots(project, wing, sts, a2, b2) + web_slots(
-            project, wing, p.index, sts, a2, b2
+        slots = (
+            tab_slots(project, wing, sts, a2, b2)
+            + web_slots(project, wing, p.index, sts, a2, b2)
+            + end_notches(project, wing, p.index, sts, a3, b3, a2, b2)
         )
         if slots:
             poly = poly.difference(unary_union(slots))

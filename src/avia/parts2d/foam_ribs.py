@@ -22,6 +22,7 @@ import numpy as np
 from shapely import affinity
 from shapely.geometry import LineString, Polygon, box
 from shapely.geometry.base import BaseGeometry
+from shapely.ops import unary_union
 
 from ..config import Project
 from ..config.models import SheetMaterial
@@ -120,6 +121,10 @@ def joint_setback(project: Project, wing: WingGeometry, st: RibStation) -> float
     body, _ = foam_rib_body(project, wing, st, stretch=False)
     if body.is_empty:
         return 0.0
+    # разом з виступами (вони до зовнішньої поверхні — заходили б за площину першими)
+    body = unary_union(
+        [body, *(rib_tabs(project, wing, st, r) for r in tab_ranges(project, wing, st))]
+    )
     w_lo, w_hi = body.bounds[1], body.bounds[3]
     need, angled = 0.0, False
     for e_n, e_in, m in joint_rib_sides(wing, st):
@@ -131,24 +136,48 @@ def joint_setback(project: Project, wing: WingGeometry, st: RibStation) -> float
     return need + project.settings.foam.joint_rib_gap if angled else 0.0
 
 
-def tab_range(project: Project, wing: WingGeometry, st: RibStation) -> tuple[float, float] | None:
-    """(u0, u1) виступів нервюри вздовж хорди або ``None`` — нервюра без виступів."""
+def tab_ranges(project: Project, wing: WingGeometry, st: RibStation) -> list[tuple[float, float]]:
+    """(u0, u1) виступів нервюри вздовж хорди.
+
+    Проміжна нервюра — один виступ позаду стінки. Нервюра в кишені під ключ (торцева й
+    проміжна поряд зі стиком) розрізана ключем на носову й хвостову частини — по виступу на
+    кожну: попереду й позаду лінії лонжерона (modular-wing/02). Законцівка — без виступів."""
+    from .spar_web import in_pocket
+
     fs = project.settings.foam
-    if fs.rib_tab_length <= 0 or st.kind is not StationKind.fill:
-        return None
-    uc = wing.spar_position * st.chord + fs.rib_tab_offset
-    return uc - fs.rib_tab_length / 2, uc + fs.rib_tab_length / 2
+    if fs.rib_tab_length <= 0 or st.kind is StationKind.tip:
+        return []
+    us = wing.spar_position * st.chord
+    half = fs.rib_tab_length / 2
+    if in_pocket(project, wing, st):
+        return [
+            (us - fs.rib_tab_offset - half, us - fs.rib_tab_offset + half),
+            (us + fs.rib_tab_offset - half, us + fs.rib_tab_offset + half),
+        ]
+    if st.kind is not StationKind.fill:
+        return []
+    return [(us + fs.rib_tab_offset - half, us + fs.rib_tab_offset + half)]
 
 
-def rib_tabs(project: Project, wing: WingGeometry, st: RibStation) -> BaseGeometry | None:
-    """Смуга профілю на ділянці виступів: разом із тілом нервюри дає виступи зверху й
+def rib_tabs(
+    project: Project, wing: WingGeometry, st: RibStation, r: tuple[float, float]
+) -> BaseGeometry:
+    """Смуга профілю на ділянці виступу ``r``: разом із тілом нервюри дає виступи зверху й
     знизу до зовнішньої поверхні (фізичні координати площини нервюри)."""
-    r = tab_range(project, wing, st)
-    if r is None:
-        return None
     outer = Polygon(st.airfoil.loop() * st.chord).buffer(0)
-    outer = affinity.scale(outer, 1.0, st.v_scale, origin=(0.0, 0.0))
+    outer = affinity.rotate(outer, -st.twist_deg, origin=(st.chord, 0.0))
+    if not is_joint_rib(st):
+        outer = affinity.scale(outer, 1.0, st.v_scale, origin=(0.0, 0.0))
     return outer.intersection(box(r[0], -BIG, r[1], BIG))
+
+
+def key_thickness(project: Project, wing: WingGeometry, st: RibStation) -> float:
+    """Товщина ключа стику, що проходить крізь нервюру: кореневий — подвійний."""
+    from .spar_web import joint_s
+
+    web = _sheet(project, project.spec.wing.materials.spar_web).thickness.measured
+    nearest = min(range(len(joint_s(wing))), key=lambda i: abs(joint_s(wing)[i] - st.s))
+    return web * (2 if nearest == 0 else 1)
 
 
 def build_foam_rib_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
@@ -188,44 +217,62 @@ def build_foam_rib_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
 
         _, mid, _ = web_slot_bounds(body, u)
         w = web.thickness.measured + mat.laser.fit_clearance
+        mw = project.settings.parts.min_web
+        ranges = tab_ranges(project, wing, st)
         if in_pocket(project, wing, st):
-            outline = body  # кишеня під ключ: стінки тут немає (вікно під ключ — задача 02)
+            # кишеня під ключ: стінки немає, ключ на всю висоту — нервюра розрізана ним на
+            # носову (N) і хвостову (T) частини, кожна зі своїм виступом
+            kw = key_thickness(project, wing, st) + mat.laser.fit_clearance
+            cut = body.difference(box(u - kw / 2, -BIG, u + kw / 2, BIG))
+            geoms = [g for g in getattr(cut, "geoms", [cut]) if g.area > 1.0]
+            nose = unary_union([g for g in geoms if g.centroid.x < u])
+            tail = unary_union([g for g in geoms if g.centroid.x > u])
+            pieces = [
+                (st.id + "N", nose, [r for r in ranges if r[1] < u]),
+                (st.id + "T", tail, [r for r in ranges if r[0] > u]),
+            ]
         else:
             outline = body.difference(box(u - w / 2, mid, u + w / 2, BIG))
-        if not isinstance(outline, Polygon):
-            pieces = list(getattr(outline, "geoms", [outline]))
-            outline = max(pieces, key=lambda g: g.area)
-            warnings.append(
-                f"{st.id}: проріз під стінку розрізав нервюру — залишено більшу частину"
-            )
-        tabs = rib_tabs(project, wing, st)
-        if tabs is not None:
-            r = tab_range(project, wing, st)
-            assert r is not None
-            mw = project.settings.parts.min_web
-            if r[0] < u + w / 2 + mw or r[1] > body.bounds[2] - mw:
+            if not isinstance(outline, Polygon):
+                parts_ = list(getattr(outline, "geoms", [outline]))
+                outline = max(parts_, key=lambda g: g.area)
                 warnings.append(
-                    f"{st.id}: виступ не вміщується між стінкою й хвостиком — без виступів"
+                    f"{st.id}: проріз під стінку розрізав нервюру — залишено більшу частину"
                 )
-            else:
-                outline = outline.union(tabs)
-        label = fit_label(st.id, outline, th)
-        if not label:
-            warnings.append(f"{st.id}: напис не вміщується — не гравіюється")
-        grain = None if mat.grain == "none" else 0.0
-        # тонкі носок і хвостик лишаються свідомо (rib_nose/tail_min_height) — перемички
-        # там не перевіряємо
-        mw = project.settings.parts.min_web
-        fs = project.settings.foam
-        inner = Polygon(st.airfoil.loop() * st.chord).buffer(0).buffer(-skin)
-        u_a = front_cut(inner, st.chord, mw) if fs.rib_nose_min_height < mw else -BIG
-        u_b = (
-            rear_cut(inner, st.chord, mw, st.chord - fs.te_glue_width)
-            if fs.rib_tail_min_height < mw
-            else BIG
-        )
-        checked = outline.intersection(box(u_a, -BIG, u_b, BIG))
-        part = Part2D(st.id, mat.id, checked, label, grain, (), st.quantity)
-        warnings += thin_web_warnings(part, mw)
-        out.append(Part2D(st.id, mat.id, outline, label, grain, tuple(warnings), st.quantity))
+            pieces = [(st.id, outline, ranges)]
+        for pid, outline, rs in pieces:
+            pw = list(warnings)
+            if outline.is_empty:
+                pw.append(f"{pid}: частина нервюри порожня — профіль затонкий біля ключа")
+                continue
+            if not isinstance(outline, Polygon):
+                outline = max(outline.geoms, key=lambda g: g.area)
+            lo_u, hi_u = outline.bounds[0], outline.bounds[2]
+            for r in rs:
+                if (
+                    r[0] < lo_u + mw
+                    or r[1] > hi_u - mw
+                    or (r[0] < u + w / 2 + mw and r[1] > u - w / 2 - mw)
+                ):
+                    pw.append(f"{pid}: виступ не вміщується — без виступу")
+                else:
+                    outline = outline.union(rib_tabs(project, wing, st, r))
+            label = fit_label(pid, outline, th)
+            if not label:
+                pw.append(f"{pid}: напис не вміщується — не гравіюється")
+            grain = None if mat.grain == "none" else 0.0
+            # тонкі носок і хвостик лишаються свідомо (rib_nose/tail_min_height) — перемички
+            # там не перевіряємо
+            fs = project.settings.foam
+            inner = Polygon(st.airfoil.loop() * st.chord).buffer(0).buffer(-skin)
+            u_a = front_cut(inner, st.chord, mw) if fs.rib_nose_min_height < mw else -BIG
+            u_b = (
+                rear_cut(inner, st.chord, mw, st.chord - fs.te_glue_width)
+                if fs.rib_tail_min_height < mw
+                else BIG
+            )
+            checked = outline.intersection(box(u_a, -BIG, u_b, BIG))
+            part = Part2D(pid, mat.id, checked, label, grain, (), st.quantity)
+            pw += thin_web_warnings(part, mw)
+            out.append(Part2D(pid, mat.id, outline, label, grain, tuple(pw), st.quantity))
     return out

@@ -6,7 +6,8 @@
 - Крило foam_wrap — по групі на кожну частину обшивки: ``W<n>-R`` і ``W<n>-L``. Нервюри —
   за панеллю, по одній копії в праву й ліву групу; коренева подвійна — по одній у W1-R і
   W1-L; подвійна нервюра зламу — внутрішня в групу внутрішньої панелі, зовнішня — зовнішньої;
-  стінка лонжерона ріжеться по модулях панелей (modular-wing/01) — у групу свого модуля.
+  стінка лонжерона ріжеться по модулях панелей (modular-wing/01) — у групу свого модуля;
+  ключ кореня — у W1-R (обидва шари), ключ зламу — у групу внутрішньої панелі кожної половини.
 - Наборне крило — одна група ``W`` (обшивка D-box у нього ріжеться інакше).
 - Оперення ``T-*`` → ``T``; фюзеляж ``F-*`` → ``F``.
 """
@@ -40,7 +41,7 @@ def assign_groups(asm) -> dict[str, list[Part2D]]:  # noqa: ANN001 — sizing.As
     stations = {s.id: s for s in asm.wing.stations}
 
     for part in asm.ribs:
-        st = stations.get(part.id)
+        st = stations.get(part.id[:5])  # торцеві нервюри розрізані ключем: W-R03N/W-R03T
         if not foam or st is None:
             put(WING, part, part.quantity)
             continue
@@ -62,6 +63,13 @@ def assign_groups(asm) -> dict[str, list[Part2D]]:  # noqa: ANN001 — sizing.As
         elif "-SKIN-" in part.id:
             n = int(part.id[1 : part.id.index("-")]) - 1
             put(wing_group(n, part.id.rsplit("-", 1)[1]), part, part.quantity)
+        elif part.id == "W-KEY0":
+            put(wing_group(0, "R"), part, part.quantity)  # кореневий — обидва шари в W1-R
+        elif part.id.startswith("W-KEY"):
+            # ключ зламу перед панеллю n — у групу внутрішньої панелі своєї половини
+            n = int(part.id[5:]) - 1
+            put(wing_group(n - 1, "R"), part, part.quantity - part.quantity // 2)
+            put(wing_group(n - 1, "L"), part, part.quantity // 2)
         elif "-WEB-" in part.id:
             # стінка модуля панелі: W<n>-WEB-<R|L>[k]
             n = int(part.id[1 : part.id.index("-")]) - 1

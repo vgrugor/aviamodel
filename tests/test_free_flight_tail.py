@@ -80,4 +80,4 @@ def test_free_flight_bodies_and_steps(example_dir: Path):
 
 def test_rc_steps_unchanged():
     assert len(step_titles()) == 11
-    assert len(step_titles(construction=WingConstruction.foam_wrap)) == 8
+    assert len(step_titles(construction=WingConstruction.foam_wrap)) == 9  # + склеювання модулів

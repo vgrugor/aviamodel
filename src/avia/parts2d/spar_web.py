@@ -336,6 +336,7 @@ def build_spar_web_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
     outline = Polygon(
         np.vstack([np.column_stack([y_hi, hi]), np.column_stack([y_lo[::-1], lo[::-1]])])
     ).buffer(0)
+    full = outline  # без прорізів і виступів — з нього вирізаються ключі стику
 
     # «у замок»: прорізи знизу до середини на кожній нервюрі, уздовж нервюри (на вусі з V
     # нервюра нахилена на кут V — і проріз теж)
@@ -445,4 +446,51 @@ def build_spar_web_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
                 )
                 warnings = () if label else (f"{pid}: напис не вміщується — не гравіюється",)
                 parts.append(Part2D(pid, web.id, poly, (*engrave, *label), None, warnings, 1))
-    return parts
+    return parts + build_key_parts(project, wing, full)
+
+
+def key_id(st: RibStation) -> str:
+    """Ключ стику: W-KEY0 — корінь, W-KEY<n> — злам перед панеллю n (з 1)."""
+    return "W-KEY0" if st.kind is StationKind.root else f"W-KEY{st.panel + 1}"
+
+
+def build_key_parts(project: Project, wing: WingGeometry, full: Polygon) -> list[Part2D]:
+    """Ключі стику (modular-wing/02): пласкі деталі в площині стінки, що заходять у кишені
+    обох модулів на ``foam.key_length`` і задають кут V стику. Гладкі (вставляються в уже
+    закриті кишені): контур стінки між модулями мінус ``foam.key_clearance``. Кореневий —
+    подвійної товщини (дві копії, склеїти між собою); ключ зламу — по одному на половину."""
+    fs = project.settings.foam
+    if fs.key_length <= 0:
+        return []
+    web = _sheet(project, project.spec.wing.materials.spar_web)
+    th = project.settings.parts.engrave_text_height
+    out = []
+    for st in wing.stations:
+        if st.kind not in (StationKind.root, StationKind.brk):
+            continue
+        if st.kind is StationKind.root:
+            around = [module_region(project, wing, 0, 1.0), module_region(project, wing, 0, -1.0)]
+        else:
+            around = [
+                module_region(project, wing, st.panel - 1, 1.0),
+                module_region(project, wing, st.panel, 1.0),
+            ]
+        j = np.array([st.origin[1], st.origin[2]])
+        r = fs.key_length + 20.0
+        region = box(j[0] - r, j[1] - r, j[0] + r, j[1] + r).difference(unary_union(around))
+        piece = full.intersection(region)
+        geoms = [g for g in getattr(piece, "geoms", [piece]) if g.geom_type == "Polygon"]
+        if not geoms:
+            continue
+        key = max(geoms, key=lambda g: g.area).buffer(-fs.key_clearance, join_style="mitre")
+        if key.is_empty:
+            continue
+        if not isinstance(key, Polygon):
+            key = max(key.geoms, key=lambda g: g.area)
+        pid = key_id(st)
+        warnings: list[str] = []
+        label = fit_label(pid, key, th, prefer="center")
+        if not label:
+            warnings.append(f"{pid}: напис не вміщується — не гравіюється")
+        out.append(Part2D(pid, web.id, key, label, None, tuple(warnings), 2))
+    return out

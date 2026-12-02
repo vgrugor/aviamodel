@@ -26,7 +26,8 @@ def build(d: Path, settings: str | None = None, bed: tuple[float, float] | None 
         (d / "settings.yaml").write_text(settings, encoding="utf-8")
     project = load_project(p)
     wing = build_wing(project, AirfoilLibrary.for_project(project))
-    return project, wing, build_spar_web_parts(project, wing)
+    parts = build_spar_web_parts(project, wing)
+    return project, wing, [q for q in parts if "-WEB-" in q.id]  # без ключів (test_joint_keys)
 
 
 @pytest.fixture
@@ -297,8 +298,8 @@ def test_root_slot_fits_double_rib(example_dir):
 
 
 def test_end_ribs_have_no_web_slot(webs):
-    """Торцеві нервюри (корінь, злам) — у кишені під ключ: без прорізу «у замок»; проміжні
-    поза кишенею — з прорізом."""
+    """Торцеві нервюри (корінь, злам) — у кишені під ключ: замість прорізу «у замок» їх
+    розрізає ключ; проміжні поза кишенею — з прорізом."""
     from avia.parts2d import build_rib_parts
     from avia.parts2d.foam_ribs import foam_rib_body, web_slot_bounds
     from avia.parts2d.spar_web import in_pocket
@@ -309,8 +310,13 @@ def test_end_ribs_have_no_web_slot(webs):
         body, u = foam_rib_body(project, wing, st)
         _, mid, hi = web_slot_bounds(body, u)
         slot = Point(u, 0.5 * (mid + hi))  # верхня половина на лінії стінки
-        has_slot = not ribs[st.id].outline.contains(slot)
         if st.kind in (StationKind.root, StationKind.brk):
-            assert in_pocket(project, wing, st) and not has_slot, st.id
-        elif st.kind is StationKind.fill and not in_pocket(project, wing, st):
-            assert has_slot, st.id
+            # у кишені: розрізана ключем — на лінії стінки матеріалу немає на всю висоту,
+            # а прорізу «у замок» (до середини) немає
+            n, tl = ribs[st.id + "N"], ribs[st.id + "T"]
+            assert in_pocket(project, wing, st)
+            assert not n.outline.contains(slot) and not tl.outline.contains(slot)
+            assert n.outline.bounds[2] < u < tl.outline.bounds[0]
+            continue
+        if st.kind is StationKind.fill and not in_pocket(project, wing, st):
+            assert not ribs[st.id].outline.contains(slot), st.id

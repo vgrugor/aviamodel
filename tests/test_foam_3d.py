@@ -34,14 +34,13 @@ def test_bodies_closed_and_present(foam):
 def test_double_break_rib_two_bodies_in_panel_planes(foam):
     project, asm, bodies = foam
     brk = next(s for s in asm.wing.stations if s.kind is StationKind.brk)
-    rib = next(r for r in asm.ribs if r.id == brk.id)
+    bid = brk.id + "T"  # хвостова частина (нервюру розрізає ключ)
+    rib = next(r for r in asm.ribs if r.id == bid)
     t = project.materials[rib.material].thickness.measured
-    mine = [b for b in bodies if b.part == brk.id]
-    assert sorted(b.id for b in mine) == sorted(
-        f"{brk.id}{s}-{side}" for s in "ab" for side in "RL"
-    )
-    a = next(b for b in mine if b.id == brk.id + "a-R")
-    b = next(b for b in mine if b.id == brk.id + "b-R")
+    mine = [b for b in bodies if b.part == bid]
+    assert sorted(b.id for b in mine) == sorted(f"{bid}{s}-{side}" for s in "ab" for side in "RL")
+    a = next(b for b in mine if b.id == bid + "a-R")
+    b = next(b for b in mine if b.id == bid + "b-R")
     # кожна — профіль у площині панелі на товщину t
     full = rib.outline.area * t
     assert 0.8 * full < a.mesh.volume < 1.25 * full
@@ -121,7 +120,7 @@ def test_double_root_rib_one_per_half(foam):
     _, asm, bodies = foam
     b = {x.id: x for x in bodies}
     t = asm.project.materials["xps-4.5"].thickness.measured
-    r, left = b["W-R00-R"].mesh.bounds, b["W-R00-L"].mesh.bounds
+    r, left = b["W-R00T-R"].mesh.bounds, b["W-R00T-L"].mesh.bounds
     assert r[0][1] == pytest.approx(0.0, abs=0.05) and r[1][1] == pytest.approx(t, abs=0.05)
     assert left[1][1] == pytest.approx(0.0, abs=0.05) and left[0][1] == pytest.approx(-t, abs=0.05)
 
@@ -213,15 +212,15 @@ def test_break_ribs_set_back_from_joint_plane(foam):
     n = inner.e_s + outer.e_s
     n /= np.linalg.norm(n)
     for suffix, sign in (("a", -1.0), ("b", 1.0)):
-        m = b[f"{brk.id}{suffix}-R"].mesh.copy()
+        m = b[f"{brk.id}T{suffix}-R"].mesh.copy()
         m.apply_transform(inv)
         dist = sign * (m.vertices - brk.origin) @ n
         assert dist.min() == pytest.approx(gap, abs=0.05), suffix  # торкається лише зазором
-    # контур — профіль панелі, не розтягнутий під бісектрису
-    from avia.parts2d.foam_ribs import foam_rib_body
+    # контур — профіль панелі, не розтягнутий під бісектрису (виступи — до зовнішньої
+    # поверхні нерозтягнутого профілю)
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
 
-    body, _ = foam_rib_body(project, wing, brk, stretch=False)
-    rib = next(r for r in asm.ribs if r.id == brk.id)
-    assert rib.outline.bounds[3] - rib.outline.bounds[1] == pytest.approx(
-        body.bounds[3] - body.bounds[1], abs=0.01
-    )
+    prof = Polygon(brk.airfoil.loop() * brk.chord).buffer(0)
+    both = unary_union([r.outline for r in asm.ribs if r.id[:5] == brk.id])
+    assert both.bounds[3] - both.bounds[1] <= prof.bounds[3] - prof.bounds[1] + 0.01

@@ -467,8 +467,9 @@ def _wrap_inner(st, uw: Array, t: float) -> Array:  # noqa: ANN001 — RibStatio
 
 
 def _tab_slot_boxes(asm: Assembly, sts: list) -> list[trimesh.Trimesh]:
-    """Бруски пазів під виступи проміжних нервюр панелі (система крила)."""
-    from ..parts2d.foam_ribs import tab_range
+    """Бруски пазів під виступи проміжних нервюр панелі й відкритих вирізів під виступи
+    торцевих нервюр стику (система крила)."""
+    from ..parts2d.foam_ribs import tab_ranges
 
     project, wing = asm.project, asm.wing
     wm = project.spec.wing.materials
@@ -477,18 +478,31 @@ def _tab_slot_boxes(asm: Assembly, sts: list) -> list[trimesh.Trimesh]:
     cl = skin.laser.fit_clearance
     out = []
     for st in sts[1:-1]:
-        r = tab_range(project, wing, st)
-        if r is None:
-            continue
         rib = project.materials[wm.heavy_rib if st.heavy else wm.rib]
         assert isinstance(rib, SheetMaterial)
         w = rib.thickness.measured + cl
         n = np.cross(_E_X, st.e_n)
         h = 2 * st.chord  # з запасом крізь увесь профіль
-        tf = np.eye(4)
-        tf[:3, 0], tf[:3, 1], tf[:3, 2] = _E_X, st.e_n, n
-        tf[:3, 3] = st.origin + 0.5 * (r[0] + r[1]) * _E_X
-        out.append(trimesh.creation.box(extents=(r[1] - r[0] + cl, h, w), transform=tf))
+        for r in tab_ranges(project, wing, st):
+            tf = np.eye(4)
+            tf[:3, 0], tf[:3, 1], tf[:3, 2] = _E_X, st.e_n, n
+            tf[:3, 3] = st.origin + 0.5 * (r[0] + r[1]) * _E_X
+            out.append(trimesh.creation.box(extents=(r[1] - r[0] + cl, h, w), transform=tf))
+    # торцеві нервюри стику: відкритий виріз від площини стику до внутрішньої грані нервюри
+    pan = next(p for p in wing.panels if p.y0 - 1e-9 <= sts[1].y <= p.y1 + 1e-9)
+    rib = project.materials[wm.heavy_rib]
+    assert isinstance(rib, SheetMaterial)
+    for st, e_in in ((sts[0], pan.e_s), (sts[-1], -pan.e_s)):
+        if not is_joint_rib(st):
+            continue
+        depth = joint_setback(project, wing, st) + rib.thickness.measured + cl
+        for r in tab_ranges(project, wing, st):
+            lo = -5.0  # за площину стику — виріз відкритий
+            tf = np.eye(4)
+            tf[:3, 0], tf[:3, 1], tf[:3, 2] = _E_X, pan.e_n, e_in
+            tf[:3, 3] = st.origin + 0.5 * (r[0] + r[1]) * _E_X + 0.5 * (lo + depth) * e_in
+            ext = (r[1] - r[0] + cl, 2 * st.chord, depth - lo)
+            out.append(trimesh.creation.box(extents=ext, transform=tf))
     return out
 
 
@@ -579,31 +593,43 @@ def _foam_wing_bodies(asm: Assembly) -> list[Body]:
         left_mesh.apply_transform(MIRROR)
         out += [right, Body(pid + "-L", pid + "-L", "sheeting", "wing", skin.id, left_mesh)]
 
-    for part in asm.sheeting:
-        if "-WEB-" not in part.id:
-            continue
+    def x_spar(y: Array) -> Array:
+        # кінці стінки заходять у кінцеві нервюри трохи за розмах — X як на законцівці
+        ay = np.minimum(np.abs(y), wing.half_span)
+        xs = np.empty_like(ay)
+        for pp in wing.panels:
+            msk = (ay >= pp.y0 - 1e-9) & (ay <= pp.y1 + 1e-9)
+            tt = (ay[msk] - pp.y0) / (pp.y1 - pp.y0)
+            xs[msk] = (
+                (1 - tt) * pp.x_le0
+                + tt * pp.x_le1
+                + wing.spar_position * ((1 - tt) * pp.chord0 + tt * pp.chord1)
+            )
+        return xs
+
+    def web_body(part: Part2D, bid: str, kind: str, offset: float) -> Body:
+        """Деталь у площині стінки: товщина від x_spar + offset."""
         t_web = _thickness(asm, part)
 
-        def x_spar(y: Array) -> Array:
-            # кінці стінки заходять у кінцеві нервюри трохи за розмах — X як на законцівці
-            ay = np.minimum(np.abs(y), wing.half_span)
-            xs = np.empty_like(ay)
-            for pp in wing.panels:
-                msk = (ay >= pp.y0 - 1e-9) & (ay <= pp.y1 + 1e-9)
-                tt = (ay[msk] - pp.y0) / (pp.y1 - pp.y0)
-                xs[msk] = (
-                    (1 - tt) * pp.x_le0
-                    + tt * pp.x_le1
-                    + wing.spar_position * ((1 - tt) * pp.chord0 + tt * pp.chord1)
-                )
-            return xs
-
         def mapping(v: Array, t_web=t_web) -> Array:  # noqa: ANN001
-            return np.column_stack([x_spar(v[:, 0]) - t_web / 2 + v[:, 2], v[:, 0], v[:, 1]])
+            return np.column_stack([x_spar(v[:, 0]) + offset + v[:, 2], v[:, 0], v[:, 1]])
 
         mesh = _extrude(part, t_web, mapping, bent=True)
         mesh.apply_transform(w2m)
-        out.append(Body(part.id, part.id, "web", "wing", part.material, mesh))
+        return Body(bid, part.id, kind, "wing", part.material, mesh)
+
+    for part in asm.sheeting:
+        t_web = _thickness(asm, part)
+        if "-WEB-" in part.id:
+            out.append(web_body(part, part.id, "web", -t_web / 2))
+        elif part.id == "W-KEY0":
+            # кореневий ключ — два склеєні шари, разом симетрично лінії лонжерона
+            out += [
+                web_body(part, "W-KEY0a", "key", -t_web),
+                web_body(part, "W-KEY0b", "key", 0.0),
+            ]
+        elif part.id.startswith("W-KEY"):
+            out += _pair(web_body(part, part.id, "key", -t_web / 2), part.quantity)
     return out
 
 

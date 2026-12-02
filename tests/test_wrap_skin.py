@@ -111,13 +111,13 @@ def test_tab_slots_where_rib_tabs_land(skins):
     після згинання — на лінії нервюри над її виступами."""
     from shapely.geometry import LineString, Polygon
 
-    from avia.parts2d.foam_ribs import tab_range
+    from avia.parts2d.foam_ribs import tab_ranges
     from avia.parts2d.wrap_skin import wrap_curve_2d
 
     project, wing, parts = skins
     q = parts["W1-SKIN-R"]
     sts = panel_stations(wing, 0)
-    tabbed = [st for st in sts[1:-1] if tab_range(project, wing, st)]
+    tabbed = [st for st in sts[1:-1] if tab_ranges(project, wing, st)]
     holes = [Polygon(h) for h in q.outline.interiors]
     assert tabbed and len(holes) >= 2 * len(tabbed)  # ще й пази стінки (задача 11)
 
@@ -126,7 +126,7 @@ def test_tab_slots_where_rib_tabs_land(skins):
     d = (f1 - f0) / np.linalg.norm(f1 - f0)
     rib_t = project.materials["xps-4.5"].thickness.measured
     for st in tabbed:
-        r = tab_range(project, wing, st)
+        (r,) = tab_ranges(project, wing, st)
         uc = 0.5 * (r[0] + r[1])
         curve = wrap_curve_2d(st)
         le = N_SIDE - 1
@@ -155,7 +155,7 @@ def test_tab_slots_where_rib_tabs_land(skins):
 def test_web_slots_on_spar_line(skins):
     from shapely.geometry import Polygon
 
-    from avia.parts2d.foam_ribs import tab_range
+    from avia.parts2d.foam_ribs import tab_ranges
     from avia.parts2d.spar_web import web_tabs
 
     project, wing, parts = skins
@@ -163,7 +163,9 @@ def test_web_slots_on_spar_line(skins):
     fs = project.settings.foam
     for p in wing.panels:
         q = parts[f"W{p.index + 1}-SKIN-R"]
-        n_rib = sum(1 for st in panel_stations(wing, p.index)[1:-1] if tab_range(project, wing, st))
+        n_rib = sum(
+            len(tab_ranges(project, wing, st)) for st in panel_stations(wing, p.index)[1:-1]
+        )
         n_web = sum(1 for t in web_tabs(project, wing) if t.panel == p.index)
         holes = [Polygon(h) for h in q.outline.interiors]
         assert n_web >= 1

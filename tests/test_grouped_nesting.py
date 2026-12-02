@@ -41,7 +41,8 @@ def test_foam_auto_groups_each_on_own_sheets(tmp_path):
             assert all(name.startswith(r[6] + "-") for name in r[5].split(", ")), r
     parts = {(r[1], r[6]) for r in rows if r[0] == "деталі"}
     assert ("W1-SKIN-R", "W1-R") in parts and ("T-STAB", "T") in parts
-    assert ("W-R00", "W1-R") in parts and ("W-R00", "W1-L") in parts
+    assert ("W-R00T", "W1-R") in parts and ("W-R00T", "W1-L") in parts
+    assert ("W-KEY0", "W1-R") in parts
 
 
 def test_blank_covers_parts_within_zone(tmp_path):

@@ -41,7 +41,13 @@ FOAM_STEPS: list[tuple[int, str, tuple[str, ...]]] = [
         "зламі заклеїти скотчем",
         ("W*-SKIN*",),
     ),
-    *((n - 3, t, pats) for n, t, pats in STEPS if n >= 6),
+    (
+        3,
+        "Склеїти модулі: ключ стику в кишені обох модулів, торцеві нервюри й торці обшивки; "
+        "скотч через стик",
+        ("W-KEY*",),
+    ),
+    *((n - 2, t, pats) for n, t, pats in STEPS if n >= 6),
 ]
 
 
