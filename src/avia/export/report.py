@@ -44,6 +44,8 @@ class ReportData:
     calibration: CalibrationReport | None = None
     dowels: tuple = ()
     """Перевірка паличок під гумки крила (``structure.dowels.DowelCheck``)."""
+    keys: tuple = ()
+    """Перевірка ключів стику панелей (``structure.joint_keys.KeyCheck``)."""
 
 
 def _free_flight_card(r: SizingResult) -> str:
@@ -363,6 +365,43 @@ def write_report(out: Path, data: ReportData) -> Path:
         )
         + "</details>"
     )
+
+    # ---- ключі стику панелей (modular-wing)
+    if data.keys:
+
+        def _m(x: float) -> str:
+            return f'<span class="{"ok" if x >= 0 else "bad"}">{x:+.0%}</span>'
+
+        add("<h3>Стики панелей (ключі)</h3>")
+        add(
+            '<p class="sub">Переріз стику — обшивка зі скотчем через стик і ключ замість стінки; '
+            "зминання кишені — консервативно, ніби весь момент тримає ключ. Наближено, як і "
+            "перевірка лонжерона.</p>"
+            + _table(
+                [
+                    "ключ",
+                    "y, мм",
+                    "M, Н·мм",
+                    "ключ, мм",
+                    "згин стику",
+                    "зсув ключа",
+                    "зминання кишені",
+                ],
+                [
+                    [
+                        e(c.key),
+                        _num(c.y, 0),
+                        _num(c.moment, 0),
+                        f"{c.thickness:g} × {c.height:.1f}",
+                        _m(c.margin_bend),
+                        _m(c.margin_shear),
+                        _m(c.margin_bearing),
+                    ]
+                    for c in data.keys
+                ],
+                {1, 2},
+            )
+        )
 
     # ---- палички під гумки крила
     if data.dowels:

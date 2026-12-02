@@ -49,9 +49,14 @@ def tape_strength(project: Project) -> float:
 
 
 def section(
-    project: Project, wing: WingGeometry, st: RibStation
+    project: Project,
+    wing: WingGeometry,
+    st: RibStation,
+    web_override: tuple[float, float, float] | None = None,
 ) -> tuple[float, float, float, float, float]:
-    """(EI, z_низу, z_н.в., z_верху, висота стінки) перерізу станції; z — фізична w нервюри."""
+    """(EI, z_низу, z_н.в., z_верху, висота стінки) перерізу станції; z — фізична w нервюри.
+
+    ``web_override`` — (товщина, z низу, z верху) деталі замість стінки (ключ стику)."""
     fs, tp = project.settings.foam, project.settings.tape
     skin = project.materials[project.spec.wing.materials.skin]
     web = project.materials[project.spec.wing.materials.spar_web]
@@ -76,8 +81,11 @@ def section(
     ea = [ef * tf * ds, et * tt * ds]
     zs = [z_foam, z_tape]
 
-    body, u = foam_rib_body(project, wing, st)
-    lo, _, hi = web_slot_bounds(body, u) if not body.is_empty else (0.0, 0.0, 0.0)
+    if web_override is not None:
+        tw, lo, hi = web_override
+    else:
+        body, u = foam_rib_body(project, wing, st)
+        lo, _, hi = web_slot_bounds(body, u) if not body.is_empty else (0.0, 0.0, 0.0)
     h = max(hi - lo, 0.0)
     ea.append(np.array([ef * tw * h]))
     zs.append(np.array([0.5 * (lo + hi)]))

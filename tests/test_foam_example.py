@@ -35,6 +35,8 @@ def test_foam800_parts_and_report(foam_dir):
     for pid in ("W1-SKIN-R", "W1-SKIN-L", "W2-SKIN-R", "W2-SKIN-L", "F-SIDE", "F-SIDE-L"):
         assert pid in placed, pid
     assert any("-WEB-" in p for p in placed)
+    assert "W-KEY0" in placed  # ключ стику (modular-wing)
+    assert "Стики панелей (ключі)" in page and "зминання кишені" in page
     # покупні кабанчики й рамка серво — власних деталей немає
     assert not any(p.startswith(("T-HORN", "F-SERVO")) for p in placed)
 

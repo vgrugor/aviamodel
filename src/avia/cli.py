@@ -33,6 +33,7 @@ from .parts2d import (
 )
 from .sizing import run_sizing
 from .structure.dowels import check_dowels, dowel_warnings
+from .structure.joint_keys import check_joint_keys, key_warnings
 
 
 def _report(issues: list[Issue]) -> int:
@@ -135,6 +136,9 @@ def _design(args: argparse.Namespace) -> int:
     print(f"  лонжерон {st.spar.material}: мін. запас {st.spar.min_margin:+.0%}")
     if st.spar.approx:
         print(f"    ⚠️ {st.spar.note}")
+    keys = check_joint_keys(result.project, asm.wing, st.balance.mass)
+    if keys:
+        print("  ключі стику: " + ", ".join(f"{c.key} {c.margin:+.0%} ({c.weakest})" for c in keys))
 
     print("  критерії:")
     for c in result.criteria:
@@ -152,6 +156,7 @@ def _design(args: argparse.Namespace) -> int:
     min_web = project.settings.parts.min_web
     for part in asm.parts():
         warnings += part.warnings
+    warnings += key_warnings(keys)
     dowels = check_dowels(result.project, asm.fuselage, asm.fuselage_parts)
     warnings += dowel_warnings(dowels, result.project.settings.fuselage.band_tension)
     # розкладка: усе разом за матеріалом або окремо за групами складання (grouped-nesting)
@@ -270,6 +275,7 @@ def _design(args: argparse.Namespace) -> int:
             n_split,
             calib,
             tuple(dowels),
+            tuple(keys),
         ),
     )
     print(f"  звіт: {report}")
