@@ -85,7 +85,7 @@ def test_foam_assembly_steps(foam):
     assert steps["W1-SKIN-R"] == 2
     assert steps["F-05"] > steps["W1-SKIN-R"]
     titles = step_titles(construction=WingConstruction.foam_wrap)
-    assert "у замок" in titles[1] and "Обгортальна" in titles[2]
+    assert "стінку лонжерона" in titles[1] and "Обгортальна" in titles[2]
 
 
 def test_web_tabs_pass_through_skin_slots(foam, monkeypatch):
@@ -169,7 +169,8 @@ def test_break_web_slot_matches_double_rib_footprint(foam_no_key):
     en = st.e_n[1:3] / np.linalg.norm(st.e_n[1:3])
     along = np.array([en[1], -en[0]])
     checked = 0
-    for w in np.linspace(-3, 3, 13):
+    t_rib = asm.project.materials["xps-4.5"].thickness.measured
+    for w in np.linspace(-6, 6, 49):
         p = o + en * w
         line = LineString([p - along * 15, p + along * 15])
         hit = line.intersection(ribs)
@@ -178,8 +179,8 @@ def test_break_web_slot_matches_double_rib_footprint(foam_no_key):
         # слід пари нервюр разом із клином між ними (торцеві нервюри відсунуті від стику)
         ds = [line.project(Point(c)) for g in getattr(hit, "geoms", [hit]) for c in g.coords]
         rib_w = max(ds) - min(ds)
-        if rib_w < 5:
-            continue  # нижче/вище нервюр (там і стінки немає або проріз нервюри)
+        if rib_w < 2 * t_rib:
+            continue  # біля краю нервюр (зріз під кутом) або проріз нервюри
         centre = line.interpolate(0.5, normalized=True)
         gap = line.difference(webs)
         parts = [g for g in getattr(gap, "geoms", [gap]) if g.distance(centre) < 1e-6]

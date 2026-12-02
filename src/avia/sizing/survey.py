@@ -4,7 +4,7 @@
 30/40 %, товщина 10/12/14 %). Для кожного — той самий проєкт з одним профілем на все
 крило (``root_airfoil`` = кандидат, без ``tip_airfoil``):
 
-1. конструкція: нервюри мають вміщуватися на всіх станціях, а під прорізом лонжерона
+1. конструкція: нервюри мають вміщуватися на всіх станціях, а над прорізом під стінку лонжерона
    («у замок») лишатися не тоншими за мінімальну перемичку — інакше «непридатний» з
    причиною, без розрахунку;
 2. повний ``run_sizing`` (як ``avia design``, без деталей і 3D) з коротшим таймаутом
@@ -99,7 +99,7 @@ def construction_issue(project: Project, library: AirfoilLibrary) -> str | None:
     ribs = build_rib_parts(project, wing)
     missing = [r.id for r in ribs if r.quantity == 0]
     if not missing and project.spec.wing.construction is WingConstruction.foam_wrap:
-        # «у замок»: під прорізом зверху до середини лишається половина висоти нервюри на
+        # «у замок»: над прорізом знизу до середини лишається половина висоти нервюри на
         # лінії лонжерона — тонша за мінімальну перемичку нервюра зламається при збиранні
         from ..parts2d.foam_ribs import foam_rib_body, web_slot_bounds
 
@@ -110,12 +110,12 @@ def construction_issue(project: Project, library: AirfoilLibrary) -> str | None:
             if st.id not in made:
                 continue
             body, u = foam_rib_body(project, wing, st)
-            lo, mid, _ = web_slot_bounds(body, u)
-            if weakest is None or mid - lo < weakest[0]:
-                weakest = (mid - lo, st.id)
+            _, mid, hi = web_slot_bounds(body, u)
+            if weakest is None or hi - mid < weakest[0]:
+                weakest = (hi - mid, st.id)
         if weakest is not None and weakest[0] < min_web - 0.05:
             return (
-                f"нервюра слабка під прорізом лонжерона: {weakest[0]:.1f} мм < {min_web:g} мм "
+                f"нервюра слабка над прорізом лонжерона: {weakest[0]:.1f} мм < {min_web:g} мм "
                 f"({weakest[1]}) — профіль затонкий для «замка»"
             )
     if missing:

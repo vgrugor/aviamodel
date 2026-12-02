@@ -87,10 +87,10 @@ def test_cli_writes_json(free, capsys):
     "airfoil,weak", [("naca2410", True), ("sd7037", True), ("naca2412", False), ("naca2414", False)]
 )
 def test_weak_rib_under_spar_slot_is_unfit(free, airfoil, weak):
-    """Під прорізом лонжерона («у замок») має лишатися не менше мінімальної перемички."""
+    """Над прорізом під стінку лонжерона («у замок») має лишатися не менше мінімальної перемички."""
     lib = AirfoilLibrary.for_project(free)
     issue = sv.construction_issue(sv.with_airfoil(free, airfoil), lib)
     if weak:
-        assert issue and "слабка під прорізом лонжерона" in issue
+        assert issue and "слабка над прорізом лонжерона" in issue
     else:
         assert issue is None

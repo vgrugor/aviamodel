@@ -121,9 +121,9 @@ def test_interlock_slots_complement_ribs(webs):
     for st, y, lo, mid, hi, ylo, yhi, _en in web_profile(project, wing):
         if y > wing.half_span - 5 or in_pocket(project, wing, st):
             continue  # законцівка — край стінки; у кишені стінки немає
-        # уздовж нервюри (на вусі вона нахилена): нижче середини — проріз, вище — стінка є
-        assert not whole.contains(Point(0.5 * (ylo + y), 0.5 * (lo + mid)))
-        assert whole.contains(Point(0.5 * (y + yhi), 0.5 * (mid + hi)))
+        # уздовж нервюри (на вусі вона нахилена): вище середини — проріз, нижче — стінка є
+        assert not whole.contains(Point(0.5 * (y + yhi), 0.5 * (mid + hi)))
+        assert whole.contains(Point(0.5 * (ylo + y), 0.5 * (lo + mid)))
 
 
 def test_break_slot_is_double_width(example_dir):
@@ -132,9 +132,9 @@ def test_break_slot_is_double_width(example_dir):
     whole = unary_union([p.outline for p in parts])
     t = project.materials["xps-4.5"].thickness.measured
     brk = next(row for row in web_profile(project, wing) if row[0].kind is StationKind.brk)
-    _, y, lo, mid, _, ylo, _, _ = brk
-    z = 0.5 * (lo + mid)
-    yc = 0.5 * (ylo + y)
+    _, y, lo, mid, hi, _, yhi, _ = brk
+    z = 0.5 * (mid + hi)
+    yc = 0.5 * (y + yhi)
     assert not whole.contains(Point(yc + 0.9 * t, z))  # подвійна нервюра: проріз ширший за t
     root = web_profile(project, wing)[0]
     # корінь теж подвійний: проріз −t…+t, далі — стінка
@@ -206,12 +206,11 @@ def test_spar_tab_length_zero_disables(example_dir):
 
 def test_web_end_fills_tip_rib_slot(webs):
     """Кінцева нервюра стоїть усередині обшивки (зовнішня грань — на площині станції).
-    Стінка доходить до цієї грані, а її верхня половина заповнює проріз нервюри на всю
+    Стінка доходить до цієї грані, а її нижня половина заповнює проріз нервюри на всю
     товщину: від −t до 0 від площини станції."""
     import numpy as np
 
     project, wing, parts = webs
-    whole = unary_union([p.outline for p in parts])
     st, y, lo, mid, hi, _, _, en = web_profile(project, wing)[-1]
     t = project.materials["xps-4.5"].thickness.measured
     en = np.array(en) / np.hypot(*en)
@@ -224,14 +223,14 @@ def test_web_end_fills_tip_rib_slot(webs):
         pts = np.array(side.exterior.coords) * [sign, 1.0]
         rel = pts - [y, mid]
         assert (rel @ n).max() == pytest.approx(0.0, abs=0.05)  # кінець — на грані нервюри
-        # верхня половина — суцільна на всю товщину нервюри
-        for d in (-t + 0.3, -t / 2, -0.3):
-            q = np.array([y, mid]) + n * d + en * 0.5 * (hi - mid)
-            assert whole.contains(Point(sign * q[0], q[1])), d
-        # нижня половина — проріз під нервюру на всю її товщину
+        # нижня половина — суцільна на всю товщину нервюри
         for d in (-t + 0.3, -t / 2, -0.3):
             q = np.array([y, mid]) + n * d - en * 0.5 * (mid - lo)
-            assert not whole.contains(Point(sign * q[0], q[1])), d
+            assert side.contains(Point(sign * q[0], q[1])), d
+        # верхня половина — проріз під нервюру на всю її товщину
+        for d in (-t + 0.3, -t / 2, -0.3):
+            q = np.array([y, mid]) + n * d + en * 0.5 * (hi - mid)
+            assert not side.contains(Point(sign * q[0], q[1])), d
 
 
 def _tab_ys(wing, tabs):
@@ -284,14 +283,14 @@ def test_web_tab_shifted_off_joint_in_long_bay(example_dir):
 
 
 def test_root_slot_fits_double_rib(example_dir):
-    """Проріз стінки біля кореня — під дві нервюри (−t…+t), нижня половина."""
+    """Проріз стінки біля кореня — під дві нервюри (−t…+t), верхня половина."""
     import numpy as np
 
     project, wing, parts = build(example_dir, NO_KEY)
     whole = unary_union([p.outline for p in parts])
     st, y, lo, mid, hi, *_ = web_profile(project, wing)[0]
     t = project.materials["xps-4.5"].thickness.measured
-    zq = 0.5 * (lo + mid)
+    zq = 0.5 * (mid + hi)
     for yq in np.linspace(-t + 0.3, t - 0.3, 5):
         assert not whole.contains(Point(yq, zq))
     assert whole.contains(Point(t + 1.5, zq)) and whole.contains(Point(-t - 1.5, zq))
@@ -308,8 +307,8 @@ def test_end_ribs_have_no_web_slot(webs):
     ribs = {r.id: r for r in build_rib_parts(project, wing)}
     for st in wing.stations:
         body, u = foam_rib_body(project, wing, st)
-        _, mid, hi = web_slot_bounds(body, u)
-        slot = Point(u, 0.5 * (mid + hi))  # верхня половина на лінії стінки
+        lo, mid, hi = web_slot_bounds(body, u)
+        slot = Point(u, 0.5 * (lo + mid))  # нижня половина на лінії стінки (проріз нервюри)
         if st.kind in (StationKind.root, StationKind.brk):
             # у кишені: розрізана ключем — на лінії стінки матеріалу немає на всю висоту,
             # а прорізу «у замок» (до середини) немає

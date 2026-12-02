@@ -112,10 +112,10 @@ def test_web_slot_top_to_middle(foam):
 
     body, _ = foam_rib_body(project, wing, st)
     lo, mid, hi = web_slot_bounds(body, u)
-    # проріз: над серединою на ширині стінки матеріалу немає, під серединою — є
-    assert not rib.outline.contains(Point(u, 0.5 * (mid + hi)))
-    assert rib.outline.contains(Point(u, 0.5 * (lo + mid)))
-    cut = LineString([(u - 10, 0.5 * (mid + hi)), (u + 10, 0.5 * (mid + hi))]).difference(
+    # проріз: під серединою на ширині стінки матеріалу немає, над серединою — є
+    assert not rib.outline.contains(Point(u, 0.5 * (lo + mid)))
+    assert rib.outline.contains(Point(u, 0.5 * (mid + hi)))
+    cut = LineString([(u - 10, 0.5 * (lo + mid)), (u + 10, 0.5 * (lo + mid))]).difference(
         rib.outline
     )
     gap = max(getattr(cut, "geoms", [cut]), key=lambda g: abs(g.centroid.x - u))

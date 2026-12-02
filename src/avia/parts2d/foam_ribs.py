@@ -7,8 +7,9 @@
 - Ззаду нервюра йде до місця, де сходяться обшивки (тонкий хвостик лишається), але не
   далі зони склейки біля ЗК (``te_glue_width``); ``foam.rib_tail_min_height`` > 0
   зрізає хвостик там, де він нижчий.
-- Проріз «у замок» під стінку лонжерона: зверху до середини висоти нервюри на
-  ``foam.spar_position``; стінка має проріз знизу до середини (задача 04).
+- Проріз «у замок» під стінку лонжерона: знизу до середини висоти нервюри на
+  ``foam.spar_position``; стінка має проріз зверху до середини (стінка першою в пази низу
+  обшивки, нервюри — згори).
 - Виступи (задача 10): на проміжних нервюрах (не корінь, злам, кінець — там краї
   обшивки) по виступу зверху й знизу позаду стінки лонжерона, урівень із зовнішньою
   поверхнею; заходять у наскрізні пази обшивки (``wrap_skin``).
@@ -232,7 +233,7 @@ def build_foam_rib_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
                 (st.id + "T", tail, [r for r in ranges if r[0] > u]),
             ]
         else:
-            outline = body.difference(box(u - w / 2, mid, u + w / 2, BIG))
+            outline = body.difference(box(u - w / 2, -BIG, u + w / 2, mid))
             if not isinstance(outline, Polygon):
                 parts_ = list(getattr(outline, "geoms", [outline]))
                 outline = max(parts_, key=lambda g: g.area)
