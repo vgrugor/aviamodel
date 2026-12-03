@@ -39,6 +39,7 @@ def test_foam800_parts_and_report(foam_dir):
     assert "Стики панелей (ключі)" in page and "зминання кишені" in page
     assert "Склеювання модулів" in page and "Висота кінця" in page
     assert "Фіксатор крила W-LOC" in page and "W-LOC" in placed
+    assert "Розгортка враховує згин" in page
     import json
 
     summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))

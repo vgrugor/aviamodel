@@ -1,10 +1,15 @@
 """Обгортальна обшивка крила foam_wrap (ADR-0008).
 
 Одна розгортка на панель: від ЗК низу вздовж нижньої поверхні до носка, навколо
-нього і вздовж верхньої поверхні до ЗК верху. Довжина міряється по зовнішній
-поверхні профілю — скотч ззовні майже не розтягується, піна мнеться всередині
-згину. Твірні з'єднують точки з однаковою часткою довжини дуги окремо на нижній і
-верхній поверхні, тож лінія носка — одна твірна.
+нього і вздовж верхньої поверхні до ЗК верху. Твірні з'єднують точки з однаковою часткою
+довжини дуги окремо на нижній і верхній поверхні, тож лінія носка — одна твірна.
+
+Довжина при згині (skin-unfold fix): лист зберігає довжину не по зовнішній поверхні, а на
+глибині ``foam.skin_neutral_depth`` × товщина (перше збирання: верхня ЗК виходила на
+10–15 мм за нижню, верхні пази — позаду виступів). Розгортка будується по зовнішній
+поверхні, а потім уздовж країв (від лінії згину) кожен відрізок коротшає на
+глибина × кут повороту контуру на ньому — довжина кривої, зсунутої всередину
+(∫(1 − κ·d) ds); у носку, де радіус менший за глибину, — не до нуля.
 
 Гравіювання (з внутрішнього боку — лист кладеться стороною зі скотчем донизу):
 - лінія згину по носку;
@@ -70,6 +75,40 @@ def wrap_curve_2d(st: RibStation, n_side: int = N_SIDE, te_trim: float = 0.0) ->
     lo = _arc_resample(lower, n_side)
     up = _arc_resample(upper, n_side)
     return np.vstack([lo, up[1:]])
+
+
+def neutral_edge(edge: np.ndarray, section: np.ndarray, depth: float, fold: int) -> np.ndarray:
+    """Край розгортки, укорочений на згин: відрізки краю ``edge`` (2D, ті самі індекси, що
+    в ``section`` — контурі станції ``wrap_curve_2d``) коротшають на depth × кут повороту
+    контуру; точка згину ``fold`` лишається на місці, решта підсуваються до неї вздовж
+    старого краю."""
+    if depth <= 0:
+        return edge
+    seg = np.linalg.norm(np.diff(edge, axis=0), axis=1)
+    s_old = np.concatenate([[0.0], np.cumsum(seg)])
+    d = np.diff(section, axis=0)
+    phi = np.unwrap(np.arctan2(d[:, 1], d[:, 0]))
+    turn = np.diff(phi)  # поворот у вершинах 1..n−2
+    # на відрізок — половина повороту в кожній з його вершин; контур іде ЗК низу → носок →
+    # ЗК верху за годинниковою стрілкою: опуклі ділянки дають від'ємний поворот
+    seg_turn = np.zeros_like(seg)
+    seg_turn[:-1] += 0.5 * turn
+    seg_turn[1:] += 0.5 * turn
+    new = np.maximum(seg + depth * seg_turn, 0.02 * seg)
+    s_new = np.concatenate([[0.0], np.cumsum(new)])
+    s_new = s_new - s_new[fold] + s_old[fold]  # лінія згину — на місці
+    return np.column_stack([np.interp(s_new, s_old, edge[:, k]) for k in range(2)])
+
+
+def bend_turn(st: RibStation, u_from: float | None = None) -> float:
+    """Кут повороту контуру станції (рад) від нижньої поверхні на u_from (або від носка) до
+    ЗК верху — скільки згину між місцем, де обшивка стоїть на виступах, і верхньою ЗК."""
+    c = wrap_curve_2d(st, 2000)
+    d = np.diff(c, axis=0)
+    phi = np.unwrap(np.arctan2(d[:, 1], d[:, 0]))
+    le = 1999
+    i0 = le if u_from is None else int(np.argmin(np.abs(c[: le + 1, 0] - u_from)))
+    return float(abs(phi[-1] - phi[i0]))
 
 
 def to_3d_physical(st: RibStation, uw: np.ndarray) -> np.ndarray:
@@ -306,6 +345,12 @@ def build_wrap_skin_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
         if s3 * s2 > 0:
             a2[:, 1] *= -1
             b2[:, 1] *= -1
+
+        # згин: лист зберігає довжину на глибині skin_neutral_depth × товщина
+        depth = project.settings.foam.skin_neutral_depth * skin.thickness.measured
+        le_i = N_SIDE - 1
+        a2 = neutral_edge(a2, wrap_curve_2d(sts[0]), depth, le_i)
+        b2 = neutral_edge(b2, wrap_curve_2d(sts[-1]), depth, le_i)
 
         poly = Polygon(np.vstack([a2, b2[::-1]])).buffer(0)
         slots = (

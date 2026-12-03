@@ -121,6 +121,30 @@ def _kpi(value: str, label: str) -> str:
     return f'<div class="kpi"><b>{value}</b><span>{e(label)}</span></div>'
 
 
+def _bend_note(project, wing) -> str:  # noqa: ANN001
+    """Як розгортка враховує згин обшивки і як уточнити глибину за пробним згином."""
+    from ..geometry import StationKind
+    from ..parts2d.foam_ribs import tab_ranges
+    from ..parts2d.wrap_skin import bend_turn
+
+    fs = project.settings.foam
+    t = project.materials[project.spec.wing.materials.skin].thickness.measured
+    st = next(
+        (s for s in wing.stations if s.kind is StationKind.fill and tab_ranges(project, wing, s)),
+        wing.stations[0],
+    )
+    rs = tab_ranges(project, wing, st)
+    turn = bend_turn(st, 0.5 * (rs[0][0] + rs[0][1]) if rs else None)
+    per_mm = 1.0 / (t * turn)
+    return (
+        f"<li>Розгортка враховує згин: лист зберігає довжину на глибині "
+        f"{fs.skin_neutral_depth:g} × {t:g} мм від зовнішньої поверхні "
+        "(<code>foam.skin_neutral_depth</code>). Перевірка пробним згином: поставте обшивку "
+        "нижніми пазами на виступи й загніть по носку — якщо верхня ЗК виходить за нижню на "
+        f"Δ мм, збільште значення на Δ × {per_mm:.3f}; якщо не доходить — зменште так само.</li>"
+    )
+
+
 def _locator_note(asm) -> str:  # noqa: ANN001
     """Фіксатор крила W-LOC (wing-locator/02): розміри й шпангоути, у які він упирається."""
     from ..geometry import FormerKind
@@ -501,7 +525,8 @@ def write_report(out: Path, data: ReportData) -> Path:
             "<li>Лист кладіть на лазер <b>стороною зі скотчем донизу</b>: гравіювання (лінія згину "
             "по носку, лінія скосу, написи) — на внутрішньому боці.</li>"
             "<li>Обгортальна обшивка W*-SKIN: права й ліва — дзеркальні окремі деталі, не перевертайте.</li>"
-            "<li>Біля ЗК сточіть на клин <b>і нижню, і верхню</b> частини обшивки — з "
+            + _bend_note(r.project, asm.wing)
+            + "<li>Біля ЗК сточіть на клин <b>і нижню, і верхню</b> частини обшивки — з "
             "внутрішнього боку, від гравійованих ліній скосу до краю (≈ "
             f"{bev:.0f} мм; там профіль тонший за дві обшивки), і склейте їх між собою: ЗК "
             "гостра, як у профілю.</li>"

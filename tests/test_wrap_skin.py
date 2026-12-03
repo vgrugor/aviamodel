@@ -14,11 +14,16 @@ from avia.parts2d import build_sheeting_parts
 from avia.parts2d.wrap_skin import N_SIDE, panel_stations, wrap_curve
 
 
-def build(d: Path, airfoil: str = "naca2412"):
+def build(d: Path, airfoil: str = "naca2412", depth: float | None = 0.0):
+    """``depth`` — foam.skin_neutral_depth; 0 — розгортка по зовнішній поверхні (геометричні
+    перевірки нижче), None — значення за замовчуванням."""
     p = make_foam_project(d)
     data = yaml.safe_load(p.read_text(encoding="utf-8"))
     data["wing"]["root_airfoil"] = airfoil
     p.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+    if depth is not None:
+        with (d / "settings.yaml").open("a", encoding="utf-8") as f:
+            f.write(f"foam:\n  skin_neutral_depth: {depth}\n")
     project = load_project(p)
     wing = build_wing(project, AirfoilLibrary.for_project(project))
     return project, wing, {q.id: q for q in build_sheeting_parts(project, wing)}
@@ -175,3 +180,56 @@ def test_web_slots_on_spar_line(skins):
             h for h in holes if h.area == pytest.approx(web_t * fs.spar_tab_length, rel=0.15)
         ]
         assert len(web_like) >= 2 * n_web
+
+
+# ------------------------------------------------- згин: довжина на глибині (skin-unfold)
+
+
+def _two(tmp_path, depths):
+    import shutil
+
+    src = Path(__file__).parent.parent / "examples" / "glider"
+    out = []
+    for k in depths:
+        dst = tmp_path / f"d{k}"
+        shutil.copytree(src, dst, ignore=shutil.ignore_patterns("out"))
+        out.append(build(dst, depth=k))
+    return out
+
+
+def test_bend_shortens_unfold_by_depth_times_turn(tmp_path):
+    """Лист зберігає довжину на глибині d: розгортка поперек коротша за зовнішню довжину
+    контуру на d × кут повороту (від ЗК низу до ЗК верху)."""
+    from avia.parts2d.wrap_skin import wrap_curve_2d
+
+    (_, wing, outer), (project, _, bent) = _two(tmp_path, (0.0, 1.0))
+    t = project.materials["xps-3"].thickness.measured
+    curve = wrap_curve_2d(panel_stations(wing, 0)[0])
+    d = np.diff(curve, axis=0)
+    turn = float(abs(np.unwrap(np.arctan2(d[:, 1], d[:, 0]))[-1] - np.arctan2(d[0, 1], d[0, 0])))
+    a, b = outer["W1-SKIN-R"].outline.bounds, bent["W1-SKIN-R"].outline.bounds
+    shrink = (a[3] - a[1]) - (b[3] - b[1])
+    # у носку радіус менший за глибину — там відрізки не коротшають до нуля, тож трохи менше
+    assert 0.75 * t * turn < shrink < 1.05 * t * turn
+    assert shrink > 8.0
+
+
+def test_bend_moves_top_slots_toward_bottom(tmp_path):
+    """Відстань між нижнім і верхнім пазом тієї самої нервюри коротшає на d × поворот
+    контуру між ними (~180°): верхні пази стають на виступи."""
+    gaps = []
+    for _, _, parts in _two(tmp_path, (0.0, 1.0)):
+        holes = [Polygon(h) for h in parts["W1-SKIN-R"].outline.interiors]
+        # пази виступів нервюр витягнуті вздовж контуру (Y), стінки — уздовж розмаху (X)
+        rib = [h for h in holes if h.bounds[3] - h.bounds[1] > h.bounds[2] - h.bounds[0]]
+        x0 = min(h.centroid.x for h in rib)
+        # верх і низ тієї самої нервюри — на одній твірній (зі звуженням вона похила)
+        pair = sorted(h.centroid.y for h in rib if abs(h.centroid.x - x0) < 8.0)
+        assert len(pair) == 2
+        gaps.append(pair[1] - pair[0])
+    assert gaps[0] - gaps[1] == pytest.approx(3.0 * np.pi, rel=0.2)
+
+
+def test_default_depth_is_one(example_dir):
+    project, _, _ = build(example_dir, depth=None)
+    assert project.settings.foam.skin_neutral_depth == 1.0
