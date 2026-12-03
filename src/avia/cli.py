@@ -453,12 +453,43 @@ def _comb(args: argparse.Namespace) -> int:
             SheetLayout(w, h, tuple(placed), m.laser.kerf), out_dir / f"comb-{m.id}.dxf"
         )
         print(f"{m.id}: t={m.thickness.measured} мм, kerf={m.laser.kerf} мм → {path}")
+    if not args.material and project.spec.wing.construction is WingConstruction.foam_wrap:
+        failed += _bend_kit(project, out_dir)
     if sheets and not failed:
         print(
             "Підберіть паз з найкращою посадкою: його підпис — fit_clearance. "
             "Виміряйте ширину шипа-зразка (номінал 10.00): kerf += 10.00 − виміряне."
         )
     return 1 if failed else 0
+
+
+def _bend_kit(project, out_dir: Path) -> int:  # noqa: ANN001
+    """Пробний набір згину обшивки: нервюра й смужка розгортки з лінійками (skin-unfold)."""
+    from .geometry import build_wing
+    from .parts2d.bend_kit import make_bend_kit
+
+    s = project.settings
+    wing = build_wing(project, AirfoilLibrary.for_project(project))
+    kit = make_bend_kit(project, wing)
+    if kit is None:
+        print("Пробний згин: немає проміжної нервюри з виступами — набір не створено")
+        return 0
+    for part, name in ((kit.rib, "bend-rib"), (kit.strip, "bend-skin")):
+        m = project.materials[part.material]
+        placed, (w, h) = stack_vertical(
+            [part], m, project.spec.laser.bed, s.nesting.sheet_margin, s.nesting.part_spacing
+        )
+        path = write_sheet_dxf(
+            SheetLayout(w, h, tuple(placed), m.laser.kerf), out_dir / f"{name}-{m.id}.dxf"
+        )
+        print(f"пробний згин ({part.id}): {path}")
+    print(
+        f"Пробний згин: смужку нижнім пазом на нижній виступ {kit.station.id}, загнути по "
+        "носку. Верх виходить за низ на Δ мм (риска верхньої лінійки під нижнім кінцем) — "
+        f"у calibration.yaml → bend_tests: delta: Δ, depth: {kit.depth:g}; "
+        f"1 мм ≈ {kit.per_mm:+.3f} до skin_neutral_depth."
+    )
+    return 0
 
 
 def _polar(args: argparse.Namespace) -> int:

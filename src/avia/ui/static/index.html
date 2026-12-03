@@ -114,6 +114,10 @@ const SECTIONS = [
     "Виріжте смугу з підкладки обшивки (напр. 200 × 30 мм) і обклейте скотчем одну сторону — як обшивку.",
     "Покладіть скотчем донизу на дві опори (span — відстань між ними, width — ширина смуги) і навантажуйте посередині до зламу.",
     "Вантаж у грамах, при якому зламалась, → load. Уточнює міцність піни на стиск."] },
+  { id: "cal-bend_tests", group: "cal", title: "Згин обшивки (пробний набір)", field: "bend_tests", help: [
+    "Кнопка гребінок (avia comb) для крила з XPS ще й вирізає пробний набір згину: bend-rib-*.dxf (нервюра) і bend-skin-*.dxf (смужка обшивки з лінійками на кінцях).",
+    "Поставте смужку нижнім пазом на нижній виступ нервюри й загніть по носку. Риска верхньої лінійки, де закінчується нижній кінець, — на скільки верх виходить за низ (delta, мм); якщо верх не доходить — риска нижньої лінійки зі знаком мінус.",
+    "depth — число D на смужці. Програма уточнить глибину згину обшивки (skin_neutral_depth)."] },
   { id: "cal-weighed", group: "cal", title: "Деталі (вага)", field: "weighed", help: [
     "Зважте вирізані деталі до клею й скотчу (ваги з кроком 0.1 г). Найточніше — усі копії однакових деталей разом.",
     "parts — id деталей, як у bom.csv (можна шаблон, напр. W-R0*); count — скільки штук на вагах; mass — грами.",
@@ -498,7 +502,7 @@ function surveyCard() {
 }
 
 // ---------------------------------------------------------------- гребінки й порівняння
-const STAGE_OF = { comb: "comb", beam_tests: "beam", weighed: "weighed", assemblies: "assemblies", model: "model", flight: "flight" };
+const STAGE_OF = { comb: "comb", bend_tests: "bend", beam_tests: "beam", weighed: "weighed", assemblies: "assemblies", model: "model", flight: "flight" };
 function combPanel() {
   const box = h("div", {}, h("h3", {}, "Гребінки"));
   const btn = h("button", { class: "primary", onclick: async () => {

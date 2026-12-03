@@ -8,6 +8,8 @@
 - зважені вузли без обтяжки: частка клею = факт / маса дерева − 1;
 - готова модель: різниця маси після уточнення густин і клею віддається обтяжці;
 - ЦТ моделі — лише порівняння;
+- пробний згин обшивки: ``foam.skin_neutral_depth`` += Δ / (товщина × кут від нижнього
+  виступу до ЗК верху);
 - ЦТ після польотів: поправка NP (``aero.np_bias``) на різницю з прогнозом. Припущення:
   модель підігнано до тієї самої поведінки, що й цільовий статичний запас.
 
@@ -232,6 +234,39 @@ def calibrate(project: Project, before: SizingResult) -> tuple[Project, Calibrat
                 )
             }
         )
+
+    # ---- пробний згин обшивки → глибина, на якій лист зберігає довжину
+    if cal.bend_tests and project.spec.wing.construction.value == "foam_wrap":
+        from .airfoil import AirfoilLibrary
+        from .geometry import build_wing
+        from .parts2d.bend_kit import per_mm, test_station
+
+        wing = build_wing(project, AirfoilLibrary.for_project(project))
+        st = test_station(project, wing)
+        if st is None:
+            notes.append("пробний згин: немає проміжної нервюри з виступами — пропущено")
+        else:
+            k = per_mm(project, wing, st)
+            old = settings.foam.skin_neutral_depth
+            found = [
+                (bt.depth if bt.depth is not None else old) + bt.delta * k for bt in cal.bend_tests
+            ]
+            new = min(2.0, max(0.0, sum(found) / len(found)))
+            comps.append(
+                Comparison(
+                    "розбіжність кінців обшивки після згину",
+                    0.0,
+                    sum(bt.delta for bt in cal.bend_tests) / len(cal.bend_tests),
+                    "мм",
+                    "bend",
+                )
+            )
+            adj.append(
+                Adjustment("глибина згину обшивки, товщин", old, new, "пробний згин", "bend")
+            )
+            settings = settings.model_copy(
+                update={"foam": settings.foam.model_copy(update={"skin_neutral_depth": new})}
+            )
 
     # ---- тест балки → міцність піни на стиск
     if cal.beam_tests:

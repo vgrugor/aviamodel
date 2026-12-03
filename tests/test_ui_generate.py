@@ -121,7 +121,13 @@ def test_comb_from_ui_matches_cli(served, tmp_path):
     srv, base = served
     code, body = call(base + "/api/comb", {})
     assert code == 200 and body["code"] == 0
-    assert body["files"] == ["comb-xps-3.dxf", "comb-xps-4.5.dxf"]
+    # гребінки + пробний набір згину обшивки (крило з XPS)
+    assert body["files"] == [
+        "bend-rib-xps-4.5.dxf",
+        "bend-skin-xps-3.dxf",
+        "comb-xps-3.dxf",
+        "comb-xps-4.5.dxf",
+    ]
     cli = copy(tmp_path, "foam800", "cli")
     assert main(["comb", str(cli / "project.yaml")]) == 0
     for name in body["files"]:

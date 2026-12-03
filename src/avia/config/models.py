@@ -858,9 +858,20 @@ class BeamTest(Strict):
     """Вантаж у центрі, при якому балка зламалась, г."""
 
 
+class BendTest(Strict):
+    """Пробний згин обшивки (avia comb → bend-*.dxf): смужка на нервюрі, загнута по носку."""
+
+    delta: float
+    """На скільки мм верхній кінець смужки виходить за нижній біля ЗК (не доходить — від'ємне)."""
+    depth: float | None = None
+    """``foam.skin_neutral_depth``, з яким вирізано смужку (D на смужці); за замовчуванням —
+    поточне значення."""
+
+
 class CalibrationFile(Strict):
     comb: list[CombResult] = []
     beam_tests: list[BeamTest] = []
+    bend_tests: list[BendTest] = []
     weighed: list[Weighing] = []
     assemblies: list[AssemblyWeighing] = []
     model: ModelMeasurement | None = None

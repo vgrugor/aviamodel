@@ -64,6 +64,32 @@
       ],
       "type": "object"
     },
+    "BendTest": {
+      "additionalProperties": false,
+      "description": "Пробний згин обшивки (avia comb → bend-*.dxf): смужка на нервюрі, загнута по носку.",
+      "properties": {
+        "delta": {
+          "description": "На скільки мм верхній кінець смужки виходить за нижній біля ЗК (не доходить — від'ємне).",
+          "type": "number"
+        },
+        "depth": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "foam.skin_neutral_depth, з яким вирізано смужку (D на смужці); за замовчуванням —\nпоточне значення."
+        }
+      },
+      "required": [
+        "delta"
+      ],
+      "type": "object"
+    },
     "CombResult": {
       "additionalProperties": false,
       "description": "Результат калібрувальної гребінки (avia comb).",
@@ -202,6 +228,13 @@
       "default": [],
       "items": {
         "$ref": "#/$defs/BeamTest"
+      },
+      "type": "array"
+    },
+    "bend_tests": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/BendTest"
       },
       "type": "array"
     },
