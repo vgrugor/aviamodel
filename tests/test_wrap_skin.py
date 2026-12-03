@@ -233,3 +233,43 @@ def test_bend_moves_top_slots_toward_bottom(tmp_path):
 def test_default_depth_is_one(example_dir):
     project, _, _ = build(example_dir, depth=None)
     assert project.settings.foam.skin_neutral_depth == 1.0
+
+
+def test_dxf_shows_inner_side_up(skins):
+    """Розгортка лежить внутрішньою стороною догори (зовнішня — на столі, під скотчем):
+    лазер гравіює згин і скоси зсередини. Перевірка за ознаками готової деталі, не за
+    кодом віддзеркалення: корінь — ширший кінець (звуження), нижня ЗК — край, ближчий до
+    згину (низ NACA 2412 коротший). Орієнтація (корінь→кінець, нижня ЗК→носок) у 2D має
+    збігатися з видом на нижню поверхню зсередини крила; ліва — дзеркало."""
+    from shapely.geometry import LineString
+
+    project, wing, parts = skins
+    le = N_SIDE - 1
+    for pi in range(len(wing.panels)):
+        sts = panel_stations(wing, pi)
+        a3, b3 = wrap_curve(sts[0]), wrap_curve(sts[-1])
+        assert length(a3[: le + 1]) < length(a3[le:])  # низ коротший — ознака нижньої ЗК
+        s3 = b3[le] - a3[le]  # корінь → кінець по носку
+        c3 = a3[le] - a3[0]  # нижня ЗК → носок
+        n_in = a3[le + le // 2] - a3[le // 2]  # від нижньої поверхні всередину
+        inside = np.sign(np.dot(np.cross(s3, c3), n_in))
+        for side, expect in (("R", inside), ("L", -inside)):
+            q = parts[f"W{pi + 1}-SKIN-{side}"]
+            assert not q.mirrored_pair  # розкладка лише повертає, не віддзеркалює
+            hull = q.outline.convex_hull
+            f0, f1 = np.asarray(q.engrave[0][0]), np.asarray(q.engrave[0][-1])
+            d = (f1 - f0) / np.linalg.norm(f1 - f0)
+            nrm = np.array([-d[1], d[0]])
+
+            def across(pt, hull=hull, nrm=nrm):
+                return LineString([pt - nrm * 1e3, pt + nrm * 1e3]).intersection(hull)
+
+            w0 = across(f0 + 0.2 * (f1 - f0)).length
+            w1 = across(f0 + 0.8 * (f1 - f0)).length
+            assert w0 != pytest.approx(w1, abs=1.0)
+            s2 = d if w0 > w1 else -d
+            mid = 0.5 * (f0 + f1)
+            ends = np.asarray(across(mid).coords)
+            lower_te = ends[int(np.argmin(np.linalg.norm(ends - mid, axis=1)))]
+            c2 = mid - lower_te
+            assert np.sign(s2[0] * c2[1] - s2[1] * c2[0]) == expect, q.id
