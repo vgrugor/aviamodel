@@ -470,6 +470,42 @@ def key_id(st: RibStation) -> str:
     return "W-KEY0" if st.kind is StationKind.root else f"W-KEY{st.panel + 1}"
 
 
+def _arm_marks(
+    wing: WingGeometry, st: RibStation, key: Polygon, pid: str, th: float, warnings: list[str]
+) -> tuple[np.ndarray, ...]:
+    """Мітки плечей ключа зламу: «IN» — плече в модуль ближче до кореня (з ID ключа), «OUT» —
+    у крайній. Плечі ділить бісектриса стику; напис — уздовж плеча (під кутом V своєї
+    панелі). Шари не дзеркальні: мітки одного шару лишаються під клеєм, другого — зовні."""
+    j = np.array([st.origin[1], st.origin[2]])
+    e = np.array([st.e_n[1], st.e_n[2]])
+    e = e / np.hypot(*e)
+    n = np.array([e[1], -e[0]])
+    if n[0] > 0:
+        n = -n  # до кореня (права половина: менший Y)
+    inner_half = Polygon([j - e * BIG, j + e * BIG, j + e * BIG + n * BIG, j - e * BIG + n * BIG])
+    arms = (
+        (key.intersection(inner_half), wing.panels[st.panel - 1], (f"{pid} IN", "IN")),
+        (key.difference(inner_half), wing.panels[st.panel], ("OUT",)),
+    )
+    out: list[np.ndarray] = []
+    for arm, panel, texts in arms:
+        arm = max(getattr(arm, "geoms", [arm]), key=lambda g: g.area)
+        ang = panel.dihedral_deg
+        flat = affinity.rotate(arm, -ang, origin=(0.0, 0.0))
+        c, s_ = math.cos(math.radians(ang)), math.sin(math.radians(ang))
+        rot = np.array([[c, -s_], [s_, c]])
+        for text in texts:
+            strokes = fit_label(text, flat, th, prefer="center")
+            if strokes:
+                out += [q @ rot.T for q in strokes]
+                if text != texts[0]:
+                    warnings.append(f"{pid}: ID не вміщується на плечі — лише «{text}»")
+                break
+        else:
+            warnings.append(f"{pid}: мітка «{texts[-1]}» не вміщується — не гравіюється")
+    return tuple(out)
+
+
 def build_key_parts(project: Project, wing: WingGeometry, full: Polygon) -> list[Part2D]:
     """Ключі стику (modular-wing/02): пласкі деталі в площині стінки, що заходять у кишені
     обох модулів на ``foam.key_length`` і задають кут V стику. Гладкі (вставляються в уже
@@ -506,9 +542,12 @@ def build_key_parts(project: Project, wing: WingGeometry, full: Polygon) -> list
             key = max(key.geoms, key=lambda g: g.area)
         pid = key_id(st)
         warnings: list[str] = []
-        label = fit_label(pid, key, th, prefer="center")
-        if not label:
-            warnings.append(f"{pid}: напис не вміщується — не гравіюється")
+        if st.kind is StationKind.brk:
+            label = _arm_marks(wing, st, key, pid, th, warnings)
+        else:
+            label = fit_label(pid, key, th, prefer="center")
+            if not label:
+                warnings.append(f"{pid}: напис не вміщується — не гравіюється")
         n = 2 if st.kind is StationKind.root else 4  # шари × половини
         out.append(Part2D(pid, web.id, key, label, None, tuple(warnings), n))
     return out

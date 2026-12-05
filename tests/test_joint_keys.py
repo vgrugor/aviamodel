@@ -115,3 +115,33 @@ def test_end_rib_tabs_sit_in_open_skin_notches(foam, monkeypatch):
     monkeypatch.setattr(B, "_tab_slot_boxes", only_inner)
     cols = find_collisions(build_bodies(asm))
     assert any("SKIN" in c.a + c.b and ("W-R00" in c.a + c.b or "W-R05" in c.a + c.b) for c in cols)
+
+
+def test_break_key_arms_marked_in_and_out(foam):
+    """Ключ зламу: «IN» (з ID) — на плечі в модуль ближче до кореня, «OUT» — на плечі в
+    крайній; кореневий ключ — лише ID (обидві половини однакові)."""
+    import numpy as np
+    from shapely.geometry import LineString
+
+    from avia.parts2d.font import text_strokes
+
+    project, asm = foam
+    keys = _keys(asm)
+    th = project.settings.parts.engrave_text_height
+    key = keys["W-KEY2"]
+    assert not key.warnings
+    n_in = len(text_strokes("W-KEY2 IN", th))
+    n_out = len(text_strokes("OUT", th))
+    assert len(key.engrave) == n_in + n_out
+    assert all(key.outline.contains(LineString(s)) for s in key.engrave)
+    brk = next(s for s in asm.wing.stations if s.kind is StationKind.brk)
+    y_in = np.vstack(key.engrave[:n_in])[:, 0]
+    y_out = np.vstack(key.engrave[n_in:])[:, 0]
+    assert y_in.max() < brk.origin[1] < y_out.min()
+    # «OUT» — уздовж похилого плеча (під кутом V панелі вуха)
+    pts = np.vstack(key.engrave[n_in:])
+    a = math.radians(asm.wing.panels[1].dihedral_deg)
+    flat = pts @ np.array([[math.cos(a), -math.sin(a)], [math.sin(a), math.cos(a)]])
+    assert np.ptp(flat[:, 1]) <= th + 0.05  # повернутий назад — рядок висотою th
+    assert np.ptp(pts[:, 1]) > th + 1.0  # а в деталі — нахилений
+    assert len(keys["W-KEY0"].engrave) == len(text_strokes("W-KEY0", th))
