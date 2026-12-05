@@ -44,7 +44,7 @@ from ..nesting import usable_sheet
 from .foam_ribs import foam_rib_body, joint_setback, web_slot_bounds
 from .font import text_strokes, text_width
 from .label import fit_label
-from .part import Part2D
+from .part import Part2D, drop_slivers
 
 Z_STEP = 16.0
 """Довжина ступеня Z-стику вздовж стінки, мм."""
@@ -394,6 +394,8 @@ def build_spar_web_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
     tabs = _tab_polygons(project, wing)
     if tabs:
         outline = outline.union(unary_union(tabs))
+    # проріз кінцевої нервюри може збігтися з торцем стінки — без перемички нульової ширини
+    outline = drop_slivers(outline)
 
     # модулі панелей: стінка між кишенями, Z-стики — усередині модуля
     joints_by_panel = module_joints(project, wing)

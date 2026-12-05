@@ -93,6 +93,14 @@ class Part2D:
         )
 
 
+def drop_slivers(geom: BaseGeometry, eps: float = 0.01) -> BaseGeometry:
+    """Прибрати смужки й шпилі вужчі за 2·eps (морфологічне відкриття з гострими кутами).
+
+    Проріз, що збігся з торцем деталі, лишає перемичку нульової ширини: контур формально
+    коректний, але після зсуву/повороту (округлення) самоперетинається."""
+    return geom.buffer(-eps, join_style="mitre").buffer(eps, join_style="mitre")
+
+
 def _single_polygon(geom: BaseGeometry, part_id: str) -> Polygon:
     if isinstance(geom, Polygon):
         return geom

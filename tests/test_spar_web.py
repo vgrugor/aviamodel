@@ -319,3 +319,23 @@ def test_end_ribs_have_no_web_slot(webs):
             continue
         if st.kind is StationKind.fill and not in_pocket(project, wing, st):
             assert not ribs[st.id].outline.contains(slot), st.id
+
+
+@pytest.mark.parametrize("tip_chord", [115, 120])
+def test_outline_survives_nesting_moves(example_dir, tip_chord):
+    """Проріз кінцевої нервюри може збігтися з торцем стінки (glider2000 з центропланом без
+    звуження, хорда 120 на зламі): перемичка нульової ширини після зсуву в розкладці давала
+    самоперетин — «некоректний контур». Контур без таких перемичок."""
+    from shapely import affinity
+
+    p = make_foam_project(example_dir)
+    data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    data["wing"]["panels"][0]["tip_chord"] = tip_chord
+    p.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+    project = load_project(p)
+    wing = build_wing(project, AirfoilLibrary.for_project(project))
+    for q in build_spar_web_parts(project, wing):
+        for ang in (0.0, 33.3, 90.0, 180.0):
+            for d in (0.0, 1.0, 123.456, 1000.0):
+                g = affinity.translate(affinity.rotate(q.outline, ang, origin=(0, 0)), d, d)
+                assert g.is_valid, (q.id, ang, d)
