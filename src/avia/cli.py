@@ -464,7 +464,8 @@ def _comb(args: argparse.Namespace) -> int:
 
 
 def _bend_kit(project, out_dir: Path) -> int:  # noqa: ANN001
-    """Пробний набір згину обшивки: нервюра й смужка розгортки з лінійками (skin-unfold)."""
+    """Пробний набір згину обшивки: дві нервюри, шматок стінки й смужка розгортки з лінійками
+    (skin-unfold)."""
     from .geometry import build_wing
     from .parts2d.bend_kit import make_bend_kit
 
@@ -474,17 +475,23 @@ def _bend_kit(project, out_dir: Path) -> int:  # noqa: ANN001
     if kit is None:
         print("Пробний згин: немає проміжної нервюри з виступами — набір не створено")
         return 0
-    for part, name in ((kit.rib, "bend-rib"), (kit.strip, "bend-skin")):
-        m = project.materials[part.material]
+    groups: dict[tuple[str, str], list] = {}
+    for part in kit.frame:
+        groups.setdefault(("bend-frame", part.material), []).append(part)
+    groups.setdefault(("bend-skin", kit.strip.material), []).append(kit.strip)
+    for (name, mid), parts in groups.items():
+        m = project.materials[mid]
         placed, (w, h) = stack_vertical(
-            [part], m, project.spec.laser.bed, s.nesting.sheet_margin, s.nesting.part_spacing
+            parts, m, project.spec.laser.bed, s.nesting.sheet_margin, s.nesting.part_spacing
         )
         path = write_sheet_dxf(
             SheetLayout(w, h, tuple(placed), m.laser.kerf), out_dir / f"{name}-{m.id}.dxf"
         )
-        print(f"пробний згин ({part.id}): {path}")
+        print(f"пробний згин ({', '.join(q.id for q in parts)}): {path}")
+    ribs = " і ".join(st.id for st in kit.stations)
     print(
-        f"Пробний згин: смужку нижнім пазом на нижній виступ {kit.station.id}, загнути по "
+        "Пробний згин: стінку — у нижні пази смужки, нервюри "
+        f"{ribs} — у прорізи стінки й нижні пази, скотч як на обшивці, загнути по "
         "носку. Верх виходить за низ на Δ мм (риска верхньої лінійки під нижнім кінцем) — "
         f"у calibration.yaml → bend_tests: delta: Δ, depth: {kit.depth:g}; "
         f"1 мм ≈ {kit.per_mm:+.3f} до skin_neutral_depth."

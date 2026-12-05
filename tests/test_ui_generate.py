@@ -123,7 +123,7 @@ def test_comb_from_ui_matches_cli(served, tmp_path):
     assert code == 200 and body["code"] == 0
     # гребінки + пробний набір згину обшивки (крило з XPS)
     assert body["files"] == [
-        "bend-rib-xps-4.5.dxf",
+        "bend-frame-xps-4.5.dxf",
         "bend-skin-xps-3.dxf",
         "comb-xps-3.dxf",
         "comb-xps-4.5.dxf",

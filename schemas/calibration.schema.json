@@ -66,7 +66,7 @@
     },
     "BendTest": {
       "additionalProperties": false,
-      "description": "Пробний згин обшивки (avia comb → bend-*.dxf): смужка на нервюрі, загнута по носку.",
+      "description": "Пробний згин обшивки (avia comb → bend-*.dxf): смужка на двох нервюрах і стінці,\nзагнута по носку.",
       "properties": {
         "delta": {
           "description": "На скільки мм верхній кінець смужки виходить за нижній біля ЗК (не доходить — від'ємне).",
