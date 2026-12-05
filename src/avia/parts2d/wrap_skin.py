@@ -165,7 +165,7 @@ def tab_slots(
 ) -> list[Polygon]:
     """Наскрізні пази під виступи нервюр у системі розгортки (a2 — перша станція панелі,
     b2 — остання)."""
-    from .foam_ribs import tab_ranges
+    from .foam_ribs import side_range, tab_ranges
 
     wm = project.spec.wing.materials
     skin = project.materials[wm.skin]
@@ -185,7 +185,8 @@ def tab_slots(
             for r in tab_ranges(project, wing, st)
             for side in ((0, le), (le, len(curve) - 1))
         ):  # низ, верх
-            u0, u1 = r[0] - cl / 2, r[1] + cl / 2
+            rs = side_range(project, r, lower=lo == 0)
+            u0, u1 = rs[0] - cl / 2, rs[1] + cl / 2
             k0, k1 = sorted((_index_at_u(curve, lo, hi, u0), _index_at_u(curve, lo, hi, u1)))
             ks = np.linspace(k0, k1, 6)
             side_a, side_b = [], []
@@ -215,7 +216,7 @@ def end_notches(
     ``joint_setback``; закритий паз лишив би до краю 0.3–2.5 мм піни, тож виріз відкритий:
     від краю (з запасом за край) до внутрішньої грані нервюри + посадка, уздовж твірних
     розгортки (вони зберігають довжину)."""
-    from .foam_ribs import is_joint_rib, joint_setback, tab_ranges
+    from .foam_ribs import is_joint_rib, joint_setback, side_range, tab_ranges
 
     wm = project.spec.wing.materials
     skin = project.materials[wm.skin]
@@ -234,8 +235,9 @@ def end_notches(
         curve = wrap_curve_2d(st)
         le = N_SIDE - 1
         for r in tab_ranges(project, wing, st):
-            u0, u1 = r[0] - cl / 2, r[1] + cl / 2
             for lo, hi in ((0, le), (le, len(curve) - 1)):  # низ, верх
+                rs = side_range(project, r, lower=lo == 0)
+                u0, u1 = rs[0] - cl / 2, rs[1] + cl / 2
                 k0, k1 = sorted((_index_at_u(curve, lo, hi, u0), _index_at_u(curve, lo, hi, u1)))
                 inner, outer = [], []
                 for k in np.linspace(k0, k1, 6):

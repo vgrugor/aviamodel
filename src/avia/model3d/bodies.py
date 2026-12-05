@@ -478,7 +478,7 @@ def _wrap_inner(st, uw: Array, t: float) -> Array:  # noqa: ANN001 — RibStatio
 def _tab_slot_boxes(asm: Assembly, sts: list) -> list[trimesh.Trimesh]:
     """Бруски пазів під виступи проміжних нервюр панелі й відкритих вирізів під виступи
     торцевих нервюр стику (система крила)."""
-    from ..parts2d.foam_ribs import tab_ranges
+    from ..parts2d.foam_ribs import side_range, tab_mid, tab_ranges
 
     project, wing = asm.project, asm.wing
     wm = project.spec.wing.materials
@@ -486,17 +486,24 @@ def _tab_slot_boxes(asm: Assembly, sts: list) -> list[trimesh.Trimesh]:
     assert isinstance(skin, SheetMaterial)
     cl = skin.laser.fit_clearance
     out = []
+
+    def halves(st, r, origin, e_n, e3, depth_ext, shift):  # noqa: ANN001, ANN202
+        """Верхній (``r``) і нижній (коротший) бруски по обидва боки середини профілю."""
+        mid, h = tab_mid(st, r), st.chord
+        for lower, dv in ((False, 0.5 * h), (True, -0.5 * h)):
+            q = side_range(project, r, lower)
+            tf = np.eye(4)
+            tf[:3, 0], tf[:3, 1], tf[:3, 2] = _E_X, e_n, e3
+            tf[:3, 3] = origin + 0.5 * (q[0] + q[1]) * _E_X + (mid + dv) * e_n + shift
+            out.append(trimesh.creation.box(extents=(q[1] - q[0] + cl, h, depth_ext), transform=tf))
+
     for st in sts[1:-1]:
         rib = project.materials[wm.heavy_rib if st.heavy else wm.rib]
         assert isinstance(rib, SheetMaterial)
         w = rib.thickness.measured + cl
         n = np.cross(_E_X, st.e_n)
-        h = 2 * st.chord  # з запасом крізь увесь профіль
         for r in tab_ranges(project, wing, st):
-            tf = np.eye(4)
-            tf[:3, 0], tf[:3, 1], tf[:3, 2] = _E_X, st.e_n, n
-            tf[:3, 3] = st.origin + 0.5 * (r[0] + r[1]) * _E_X
-            out.append(trimesh.creation.box(extents=(r[1] - r[0] + cl, h, w), transform=tf))
+            halves(st, r, st.origin, st.e_n, n, w, 0.0)
     # торцеві нервюри стику: відкритий виріз від площини стику до внутрішньої грані нервюри
     pan = next(p for p in wing.panels if p.y0 - 1e-9 <= sts[1].y <= p.y1 + 1e-9)
     rib = project.materials[wm.heavy_rib]
@@ -507,11 +514,7 @@ def _tab_slot_boxes(asm: Assembly, sts: list) -> list[trimesh.Trimesh]:
         depth = joint_setback(project, wing, st) + rib.thickness.measured + cl
         for r in tab_ranges(project, wing, st):
             lo = -5.0  # за площину стику — виріз відкритий
-            tf = np.eye(4)
-            tf[:3, 0], tf[:3, 1], tf[:3, 2] = _E_X, pan.e_n, e_in
-            tf[:3, 3] = st.origin + 0.5 * (r[0] + r[1]) * _E_X + 0.5 * (lo + depth) * e_in
-            ext = (r[1] - r[0] + cl, 2 * st.chord, depth - lo)
-            out.append(trimesh.creation.box(extents=ext, transform=tf))
+            halves(st, r, st.origin, pan.e_n, e_in, depth - lo, 0.5 * (lo + depth) * e_in)
     return out
 
 

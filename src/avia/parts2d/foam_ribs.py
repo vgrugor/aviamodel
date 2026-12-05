@@ -160,16 +160,48 @@ def tab_ranges(project: Project, wing: WingGeometry, st: RibStation) -> list[tup
     return [(us + fs.rib_tab_offset - half, us + fs.rib_tab_offset + half)]
 
 
-def rib_tabs(
-    project: Project, wing: WingGeometry, st: RibStation, r: tuple[float, float]
-) -> BaseGeometry:
-    """Смуга профілю на ділянці виступу ``r``: разом із тілом нервюри дає виступи зверху й
-    знизу до зовнішньої поверхні (фізичні координати площини нервюри)."""
+def side_range(project: Project, r: tuple[float, float], lower: bool) -> tuple[float, float]:
+    """Ділянка виступу ``r`` (з ``tab_ranges`` — верхній) для верху чи низу: нижній коротший
+    на ``foam.rib_tab_lower_shorter`` з тим самим центром — низ нервюри не сплутати з
+    верхом (навантаження від натягу обшивки — на верхніх)."""
+    if not lower:
+        return r
+    length = r[1] - r[0]
+    new = max(length - project.settings.foam.rib_tab_lower_shorter, 0.4 * length)
+    c = 0.5 * (r[0] + r[1])
+    return (c - new / 2, c + new / 2)
+
+
+def _outer(st: RibStation) -> Polygon:
     outer = Polygon(st.airfoil.loop() * st.chord).buffer(0)
     outer = affinity.rotate(outer, -st.twist_deg, origin=(st.chord, 0.0))
     if not is_joint_rib(st):
         outer = affinity.scale(outer, 1.0, st.v_scale, origin=(0.0, 0.0))
-    return outer.intersection(box(r[0], -BIG, r[1], BIG))
+    return outer
+
+
+def tab_mid(st: RibStation, r: tuple[float, float]) -> float:
+    """Висота (v) посередині профілю на центрі виступу ``r``: межа верхнього й нижнього."""
+    uc = 0.5 * (r[0] + r[1])
+    col = _outer(st).intersection(LineString([(uc, -BIG), (uc, BIG)]))
+    return 0.5 * (col.bounds[1] + col.bounds[3])
+
+
+def rib_tabs(
+    project: Project, wing: WingGeometry, st: RibStation, r: tuple[float, float]
+) -> BaseGeometry:
+    """Смуги профілю на ділянці виступу ``r``: разом із тілом нервюри дають виступи зверху
+    (``r``) і знизу (коротший, ``side_range``) до зовнішньої поверхні (фізичні координати
+    площини нервюри)."""
+    outer = _outer(st)
+    mid = tab_mid(st, r)
+    lo = side_range(project, r, lower=True)
+    return unary_union(
+        [
+            outer.intersection(box(r[0], mid, r[1], BIG)),
+            outer.intersection(box(lo[0], -BIG, lo[1], mid)),
+        ]
+    )
 
 
 def key_thickness(project: Project, wing: WingGeometry, st: RibStation) -> float:

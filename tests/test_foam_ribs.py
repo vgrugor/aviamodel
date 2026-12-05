@@ -5,7 +5,7 @@ import pytest
 import yaml
 from foam_support import make_foam_project
 from shapely import affinity
-from shapely.geometry import LineString, Point, Polygon
+from shapely.geometry import LineString, Point, Polygon, box
 
 from avia.airfoil import AirfoilLibrary
 from avia.config import load_project
@@ -240,3 +240,31 @@ def test_tab_length_zero_disables_tabs(example_dir):
     project = load_project(example_dir / "project.yaml")
     wing = build_wing(project, AirfoilLibrary.for_project(project))
     assert all(tab_ranges(project, wing, st) == [] for st in wing.stations)
+
+
+def test_lower_tab_shorter_than_upper(foam):
+    """Нижній виступ коротший за верхній на rib_tab_lower_shorter (центр той самий) — низ
+    нервюри не сплутати з верхом на збиранні."""
+    from avia.parts2d.foam_ribs import tab_mid
+
+    project, wing, ribs = foam
+    fs = project.settings.foam
+    assert fs.rib_tab_lower_shorter == 3.0
+    n = 0
+    for st, rib in pairs(wing, ribs):
+        for r in tab_ranges(project, wing, st):
+            mid = tab_mid(st, r)
+            prof = Polygon(st.airfoil.loop() * st.chord).buffer(0)
+            prof = affinity.scale(prof, 1.0, _scale(st), origin=(0, 0))
+            # смуга урівень з поверхнею (вище/нижче тіла нервюри) — довжина виступу по хорді
+            skin_zone = rib.outline.intersection(prof.exterior.buffer(0.3))
+            top = skin_zone.intersection(box(r[0] - 5, mid, r[1] + 5, 100))
+            bot = skin_zone.intersection(box(r[0] - 5, -100, r[1] + 5, mid))
+            if top.is_empty:
+                continue  # виступ не цієї частини (N/T)
+            wt = top.bounds[2] - top.bounds[0]
+            wb = bot.bounds[2] - bot.bounds[0]
+            assert wt == pytest.approx(fs.rib_tab_length, abs=0.5), rib.id
+            assert wb == pytest.approx(fs.rib_tab_length - fs.rib_tab_lower_shorter, abs=0.5)
+            n += 1
+    assert n > 0

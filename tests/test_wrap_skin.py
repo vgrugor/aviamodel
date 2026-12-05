@@ -149,12 +149,18 @@ def test_tab_slots_where_rib_tabs_land(skins):
         assert len(at_rib) == 2, st.id  # верх і низ
         dist = sorted(fold.distance(h.centroid) for h in at_rib)
         assert dist == pytest.approx(sorted(arcs), abs=1.5), st.id
-        for h in at_rib:
+        fs = project.settings.foam
+        # нижній паз (ближчий до згину — низ коротший) — під коротший нижній виступ
+        lo_h, up_h = sorted(at_rib, key=lambda h: fold.distance(h.centroid))
+        for h, tab in (
+            (up_h, fs.rib_tab_length),
+            (lo_h, fs.rib_tab_length - fs.rib_tab_lower_shorter),
+        ):
             # уздовж розмаху — товщина нервюри + посадка; площа — виступ × товщина
             c = np.asarray(h.centroid.coords[0])
             along = h.intersection(LineString([c, c + d * 20]))
             assert 2 * along.length == pytest.approx(rib_t, abs=0.3)
-            assert h.area == pytest.approx(rib_t * project.settings.foam.rib_tab_length, rel=0.1)
+            assert h.area == pytest.approx(rib_t * tab, rel=0.1)
 
 
 def test_web_slots_on_spar_line(skins):
