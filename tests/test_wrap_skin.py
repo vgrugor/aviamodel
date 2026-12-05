@@ -298,7 +298,8 @@ def test_bottom_half_marked(skins):
         fold = LineString(q.engrave[0])
         lower_bevel = LineString(q.engrave[2])
         mark = MultiLineString([LineString(s) for s in q.engrave[3 : 3 + n_mark]])
-        ident = MultiLineString([LineString(s) for s in q.engrave[3 + n_mark :]])
+        n_id = len(text_strokes(q.id, project.settings.parts.engrave_text_height))
+        ident = MultiLineString([LineString(s) for s in q.engrave[-n_id:]])
         assert q.outline.contains(mark) and q.outline.contains(ident)
         assert mark.bounds[3] - mark.bounds[1] > 5.0  # видно на око
         # знак відстані від лінії згину: «BOTTOM» — з боку нижнього скосу, ID — з іншого
@@ -310,3 +311,36 @@ def test_bottom_half_marked(skins):
             return np.sign(d[0] * c[1] - d[1] * c[0])
 
         assert side(mark) == side(lower_bevel) != side(ident), q.id
+
+
+def test_skin_ends_marked_in_and_out(skins):
+    """На нижній половині розгортки, як на стінці лонжерона: «IN» — біля краю до кореня
+    панелі, «OUT» — біля краю до законцівки."""
+    from shapely.geometry import LineString
+
+    from avia.parts2d.font import text_strokes
+    from avia.parts2d.wrap_skin import BOTTOM_MARK, BOTTOM_MARK_H
+
+    project, wing, parts = skins
+    n_b = len(text_strokes(BOTTOM_MARK, 1.0))
+    n_in, n_out = len(text_strokes("IN", 1.0)), len(text_strokes("OUT", 1.0))
+    for q in parts.values():
+        assert not q.warnings
+        fold = np.asarray(q.engrave[0])  # від кореня панелі до кінця
+        d = (fold[-1] - fold[0]) / np.linalg.norm(fold[-1] - fold[0])
+        ins = q.engrave[3 + n_b : 3 + n_b + n_in]
+        outs = q.engrave[3 + n_b + n_in : 3 + n_b + n_in + n_out]
+        assert all(q.outline.contains(LineString(s)) for s in (*ins, *outs))
+        s_in = float(np.dot(np.vstack(ins).mean(axis=0) - fold[0], d))
+        s_out = float(np.dot(np.vstack(outs).mean(axis=0) - fold[0], d))
+        span = float(np.linalg.norm(fold[-1] - fold[0]))
+        assert s_in < span / 3 and s_out > 2 * span / 3, q.id
+        assert np.ptp(np.vstack(ins)[:, 1]) > 0.6 * BOTTOM_MARK_H  # великі, як «BOTTOM»
+        # на нижній половині — з того самого боку від згину, що й нижній скос
+        lo_b = np.asarray(q.engrave[2])
+
+        def side(pt, f0=fold[0], d=d):
+            c = pt - f0
+            return np.sign(d[0] * c[1] - d[1] * c[0])
+
+        assert side(np.vstack(ins).mean(axis=0)) == side(lo_b.mean(axis=0)), q.id

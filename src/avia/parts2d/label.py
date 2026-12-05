@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import numpy as np
-from shapely.geometry import LineString, Polygon
+from shapely.geometry import LineString, Polygon, box
+from shapely.geometry.base import BaseGeometry
 
 from .font import text_strokes, text_width
 
@@ -45,3 +46,30 @@ def fit_label(
                     return tuple(strokes)
         h *= 0.9
     return ()
+
+
+def end_marks(
+    piece: Polygon,
+    root_left: bool,
+    height: float,
+    zone: float,
+    avoid: BaseGeometry | None = None,
+) -> list[list[np.ndarray]]:
+    """Мітки кінців деталі, що йде вздовж розмаху (X): «IN» — біля кінця до кореня, «OUT» —
+    біля дальнього, кожна в межах ``zone`` мм від свого кінця, оминаючи ``avoid``.
+    Повертає знайдені (IN першою); не вміщується — менше двох."""
+    minx, _, maxx, _ = piece.bounds
+    left = box(minx, -_BIG, minx + zone, _BIG)
+    right = box(maxx - zone, -_BIG, maxx, _BIG)
+    out = []
+    for text, z in (("IN", left if root_left else right), ("OUT", right if root_left else left)):
+        area = piece.intersection(z)
+        if avoid is not None:
+            area = area.difference(avoid.buffer(1.0))
+        geoms = [g for g in getattr(area, "geoms", [area]) if g.geom_type == "Polygon"]
+        for g in sorted(geoms, key=lambda g: -g.area):
+            strokes = list(fit_label(text, g, height, prefer="center"))
+            if strokes:
+                out.append(strokes)
+                break
+    return out

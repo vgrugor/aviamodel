@@ -36,13 +36,13 @@ from __future__ import annotations
 
 import numpy as np
 from shapely import affinity
-from shapely.geometry import Polygon
+from shapely.geometry import LineString, Polygon
 from shapely.ops import unary_union
 
 from ..config import Project
 from ..config.models import SheetMaterial
 from ..geometry import RibStation, WingGeometry
-from .label import fit_label
+from .label import end_marks, fit_label
 from .part import Part2D
 from .unfold import unfold_ruled
 
@@ -52,7 +52,9 @@ TOLERANCE = 0.5
 BOTTOM_MARK = "BOTTOM"
 """Мітка нижньої половини розгортки (гравіюється з внутрішнього боку)."""
 BOTTOM_MARK_H = 10.0
-"""Висота мітки, мм (менше — якщо не вміщується між пазами)."""
+"""Висота мітки, мм (менше — якщо не вміщується між пазами); так само «IN»/«OUT»."""
+END_ZONE = 60.0
+"""Мітки IN/OUT обшивки — у межах стількох мм від кінця панелі."""
 
 
 def _arc_resample(pts: np.ndarray, n: int) -> np.ndarray:
@@ -392,16 +394,28 @@ def build_wrap_skin_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
             )
 
         def marks(
-            name: str, lo: Polygon, up: Polygon, warnings: list[str] = warnings
+            name: str, lo: Polygon, up: Polygon, root_left: bool, warnings: list[str] = warnings
         ) -> tuple[np.ndarray, ...]:
-            """«BOTTOM» великим на нижній половині (туди спершу стінка й нервюри), ID — на
+            """«BOTTOM» великим на нижній половині (туди спершу стінка й нервюри), по боках —
+            «IN» біля кінця до кореня й «OUT» до законцівки (як на стінці лонжерона); ID — на
             верхній (її загинають і надягають зверху)."""
             bottom = fit_label(BOTTOM_MARK, lo, BOTTOM_MARK_H, prefer="center")
             if not bottom:
                 warnings.append(f"{name}: мітка «{BOTTOM_MARK}» не вміщується — не гравіюється")
-            return (*bottom, *fit_label(name, up, th, prefer="center"))
+            avoid = unary_union([LineString(s) for s in bottom]) if bottom else None
+            span = lo.bounds[2] - lo.bounds[0]
+            ends = end_marks(lo, root_left, BOTTOM_MARK_H, min(END_ZONE, span / 3), avoid)
+            if len(ends) < 2:
+                warnings.append(f"{name}: мітки IN/OUT не вміщуються — не гравіюються")
+            return (
+                *bottom,
+                *(s for m in ends for s in m),
+                *fit_label(name, up, th, prefer="center"),
+            )
 
-        rmarks = marks(pid + "-R", *halves)
+        # корінь панелі — край a2 (перша станція)
+        root_left = float(np.mean(a2[:, 0])) < float(np.mean(b2[:, 0]))
+        rmarks = marks(pid + "-R", *halves, root_left)
         # ліва — дзеркало (x → −x), щоб скотч лишився з того самого боку листа
         lpoly = affinity.scale(poly, -1.0, 1.0, origin=(0, 0))
         lmin = lpoly.bounds[0]
@@ -411,7 +425,7 @@ def build_wrap_skin_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
             affinity.translate(affinity.scale(h, -1.0, 1.0, origin=(0, 0)), -lmin, 0)
             for h in halves
         ]
-        lmarks = marks(pid + "-L", *lhalves)
+        lmarks = marks(pid + "-L", *lhalves, not root_left)
         warns = tuple(warnings)
         right = Part2D(pid + "-R", skin.id, poly, (*lines, *rmarks), grain, warns, 1)
         left = Part2D(pid + "-L", skin.id, lpoly, (*llines, *lmarks), grain, warns, 1)

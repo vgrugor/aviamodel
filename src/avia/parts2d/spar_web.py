@@ -35,7 +35,6 @@ from dataclasses import dataclass
 import numpy as np
 from shapely import affinity
 from shapely.geometry import LineString, Polygon, box
-from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
 
 from ..config import Project
@@ -44,7 +43,7 @@ from ..geometry import RibStation, StationKind, WingGeometry
 from ..nesting import usable_sheet
 from .foam_ribs import foam_rib_body, joint_setback, web_slot_bounds
 from .font import text_strokes, text_width
-from .label import fit_label
+from .label import end_marks, fit_label
 from .part import Part2D, drop_slivers
 
 Z_STEP = 16.0
@@ -461,7 +460,14 @@ def build_spar_web_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
                 # IN — кінець до кореня, OUT — до законцівки (як на ключі зламу); оминаємо
                 # мітки Z-стиків J<n> біля тих самих кінців
                 avoid = [affinity.rotate(LineString(st), -ang, origin=(0.0, 0.0)) for st in engrave]
-                ends = _end_marks(flat, th, unary_union(avoid) if avoid else None)
+                minx, _, maxx, _ = flat.bounds
+                ends = end_marks(
+                    flat,
+                    abs(minx) < abs(maxx),
+                    th,
+                    min(END_ZONE, (maxx - minx) / 3),
+                    unary_union(avoid) if avoid else None,
+                )
                 if len(ends) < 2:
                     warnings.append(f"{pid}: мітки IN/OUT не вміщуються — не гравіюються")
                 ends_flat = [q for m in ends for q in m]
@@ -486,27 +492,6 @@ def build_spar_web_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
 
 END_ZONE = 40.0
 """Мітки IN/OUT стінки — у межах стількох мм від кінця модуля."""
-
-
-def _end_marks(flat: Polygon, th: float, avoid: BaseGeometry | None) -> list[list[np.ndarray]]:
-    """Мітки кінців шматка стінки в системі «уздовж панелі» (X — розмах): «IN» біля кінця
-    ближче до кореня (менший |X|), «OUT» — біля дальнього. Порожньо — не вміщується."""
-    minx, _, maxx, _ = flat.bounds
-    zone = min(END_ZONE, (maxx - minx) / 3)
-    root_left = abs(minx) < abs(maxx)
-    left, right = box(minx, -BIG, minx + zone, BIG), box(maxx - zone, -BIG, maxx, BIG)
-    out = []
-    for text, z in (("IN", left if root_left else right), ("OUT", right if root_left else left)):
-        area = flat.intersection(z)
-        if avoid is not None:
-            area = area.difference(avoid.buffer(1.0))
-        geoms = [g for g in getattr(area, "geoms", [area]) if g.geom_type == "Polygon"]
-        for g in sorted(geoms, key=lambda g: -g.area):
-            strokes = list(fit_label(text, g, th, prefer="center"))
-            if strokes:
-                out.append(strokes)
-                break
-    return out
 
 
 def key_id(st: RibStation) -> str:
