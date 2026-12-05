@@ -114,7 +114,7 @@ def make_bend_kit(project: Project, wing: WingGeometry) -> BendKit | None:
     if not isinstance(strip, Polygon):
         strip = max(strip.geoms, key=lambda g: g.area)
     lines = []
-    for ln in skin.engrave:
+    for ln in skin.engrave[:3]:  # згин і скоси; написи обшивки на смужці — уривками
         cut = LineString(ln).intersection(band)
         for g in getattr(cut, "geoms", [cut]):
             if g.geom_type == "LineString" and g.length > 0.5:

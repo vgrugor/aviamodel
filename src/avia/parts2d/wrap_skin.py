@@ -49,6 +49,10 @@ from .unfold import unfold_ruled
 N_SIDE = 120
 """Точок на кожній поверхні (низ і верх)."""
 TOLERANCE = 0.5
+BOTTOM_MARK = "BOTTOM"
+"""Мітка нижньої половини розгортки (гравіюється з внутрішнього боку)."""
+BOTTOM_MARK_H = 10.0
+"""Висота мітки, мм (менше — якщо не вміщується між пазами)."""
 
 
 def _arc_resample(pts: np.ndarray, n: int) -> np.ndarray:
@@ -370,9 +374,13 @@ def build_wrap_skin_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
         bevel = np.vstack([_point_at(a2, up_a), _point_at(b2, up_b)])
         bevel_lo = np.vstack([_point_from_start(a2, lo_a), _point_from_start(b2, lo_b)])
 
+        # нижня й верхня половини розгортки (до лінії згину і після) — для міток
+        halves = [_patch(a2, b2, 0, le, 0.0, 1.0), _patch(a2, b2, le, len(a2) - 1, 0.0, 1.0)]
+
         minx, miny = poly.bounds[0], poly.bounds[1]
         poly = affinity.translate(poly, -minx, -miny)
         lines = [ln - [minx, miny] for ln in (fold, bevel, bevel_lo)]
+        halves = [affinity.translate(h, -minx, -miny).intersection(poly) for h in halves]
 
         pid = f"W{p.index + 1}-SKIN"
         warnings = []
@@ -381,14 +389,30 @@ def build_wrap_skin_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
                 f"{pid}: поверхня не розгортається точно (похибка {unf.max_error:.2f} мм) — "
                 "обшивку доведеться підгонити"
             )
-        label = fit_label(pid + "-R", poly, th, prefer="center")
-        right = Part2D(pid + "-R", skin.id, poly, (*lines, *label), grain, tuple(warnings), 1)
+
+        def marks(
+            name: str, lo: Polygon, up: Polygon, warnings: list[str] = warnings
+        ) -> tuple[np.ndarray, ...]:
+            """«BOTTOM» великим на нижній половині (туди спершу стінка й нервюри), ID — на
+            верхній (її загинають і надягають зверху)."""
+            bottom = fit_label(BOTTOM_MARK, lo, BOTTOM_MARK_H, prefer="center")
+            if not bottom:
+                warnings.append(f"{name}: мітка «{BOTTOM_MARK}» не вміщується — не гравіюється")
+            return (*bottom, *fit_label(name, up, th, prefer="center"))
+
+        rmarks = marks(pid + "-R", *halves)
         # ліва — дзеркало (x → −x), щоб скотч лишився з того самого боку листа
         lpoly = affinity.scale(poly, -1.0, 1.0, origin=(0, 0))
         lmin = lpoly.bounds[0]
         lpoly = affinity.translate(lpoly, -lmin, 0)
         llines = [np.column_stack([-ln[:, 0] - lmin, ln[:, 1]]) for ln in lines]
-        llabel = fit_label(pid + "-L", lpoly, th, prefer="center")
-        left = Part2D(pid + "-L", skin.id, lpoly, (*llines, *llabel), grain, tuple(warnings), 1)
+        lhalves = [
+            affinity.translate(affinity.scale(h, -1.0, 1.0, origin=(0, 0)), -lmin, 0)
+            for h in halves
+        ]
+        lmarks = marks(pid + "-L", *lhalves)
+        warns = tuple(warnings)
+        right = Part2D(pid + "-R", skin.id, poly, (*lines, *rmarks), grain, warns, 1)
+        left = Part2D(pid + "-L", skin.id, lpoly, (*llines, *lmarks), grain, warns, 1)
         parts += [right, left]
     return parts

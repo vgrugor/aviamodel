@@ -279,3 +279,32 @@ def test_dxf_shows_inner_side_up(skins):
             lower_te = ends[int(np.argmin(np.linalg.norm(ends - mid, axis=1)))]
             c2 = mid - lower_te
             assert np.sign(s2[0] * c2[1] - s2[1] * c2[0]) == expect, q.id
+
+
+def test_bottom_half_marked(skins):
+    """«BOTTOM» гравіюється на нижній половині розгортки (між нижньою ЗК і згином), ID — на
+    верхній: на збиранні зразу видно, куди спершу стінку й нервюри, а що загинати."""
+    from shapely.geometry import LineString, MultiLineString
+
+    from avia.parts2d.font import text_strokes
+    from avia.parts2d.wrap_skin import BOTTOM_MARK
+
+    project, wing, parts = skins
+    n_mark = len(text_strokes(BOTTOM_MARK, 1.0))
+    for q in parts.values():
+        assert not q.warnings
+        fold = LineString(q.engrave[0])
+        lower_bevel = LineString(q.engrave[2])
+        mark = MultiLineString([LineString(s) for s in q.engrave[3 : 3 + n_mark]])
+        ident = MultiLineString([LineString(s) for s in q.engrave[3 + n_mark :]])
+        assert q.outline.contains(mark) and q.outline.contains(ident)
+        assert mark.bounds[3] - mark.bounds[1] > 5.0  # видно на око
+        # знак відстані від лінії згину: «BOTTOM» — з боку нижнього скосу, ID — з іншого
+        f0, f1 = np.asarray(fold.coords[0]), np.asarray(fold.coords[-1])
+
+        def side(g, f0=f0, f1=f1):
+            c = np.asarray(g.centroid.coords[0]) - f0
+            d = f1 - f0
+            return np.sign(d[0] * c[1] - d[1] * c[0])
+
+        assert side(mark) == side(lower_bevel) != side(ident), q.id
