@@ -35,6 +35,7 @@ from dataclasses import dataclass
 import numpy as np
 from shapely import affinity
 from shapely.geometry import LineString, Polygon, box
+from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
 
 from ..config import Project
@@ -456,13 +457,56 @@ def build_spar_web_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
                 # напис — уздовж панелі (на вусі з V стінка нахилена в системі деталі)
                 ang = side * p.dihedral_deg
                 flat = affinity.rotate(poly, -ang, origin=(0.0, 0.0))
-                label = tuple(
-                    np.asarray(affinity.rotate(LineString(st), ang, origin=(0.0, 0.0)).coords)
-                    for st in fit_label(pid, flat, th, prefer="center")
+                warnings: list[str] = []
+                # IN — кінець до кореня, OUT — до законцівки (як на ключі зламу); оминаємо
+                # мітки Z-стиків J<n> біля тих самих кінців
+                avoid = [affinity.rotate(LineString(st), -ang, origin=(0.0, 0.0)) for st in engrave]
+                ends = _end_marks(flat, th, unary_union(avoid) if avoid else None)
+                if len(ends) < 2:
+                    warnings.append(f"{pid}: мітки IN/OUT не вміщуються — не гравіюються")
+                ends_flat = [q for m in ends for q in m]
+                taken = flat
+                if ends_flat:
+                    taken = flat.difference(
+                        unary_union([LineString(q) for q in ends_flat]).buffer(1.5)
+                    )
+                    taken = max(getattr(taken, "geoms", [taken]), key=lambda g: g.area)
+                label = list(fit_label(pid, taken, th, prefer="center"))
+                if not label:
+                    warnings.append(f"{pid}: напис не вміщується — не гравіюється")
+                texts = tuple(
+                    np.asarray(affinity.rotate(LineString(q), ang, origin=(0.0, 0.0)).coords)
+                    for q in (*ends_flat, *label)
                 )
-                warnings = () if label else (f"{pid}: напис не вміщується — не гравіюється",)
-                parts.append(Part2D(pid, web.id, poly, (*engrave, *label), None, warnings, 1))
+                parts.append(
+                    Part2D(pid, web.id, poly, (*engrave, *texts), None, tuple(warnings), 1)
+                )
     return parts + build_key_parts(project, wing, full)
+
+
+END_ZONE = 40.0
+"""Мітки IN/OUT стінки — у межах стількох мм від кінця модуля."""
+
+
+def _end_marks(flat: Polygon, th: float, avoid: BaseGeometry | None) -> list[list[np.ndarray]]:
+    """Мітки кінців шматка стінки в системі «уздовж панелі» (X — розмах): «IN» біля кінця
+    ближче до кореня (менший |X|), «OUT» — біля дальнього. Порожньо — не вміщується."""
+    minx, _, maxx, _ = flat.bounds
+    zone = min(END_ZONE, (maxx - minx) / 3)
+    root_left = abs(minx) < abs(maxx)
+    left, right = box(minx, -BIG, minx + zone, BIG), box(maxx - zone, -BIG, maxx, BIG)
+    out = []
+    for text, z in (("IN", left if root_left else right), ("OUT", right if root_left else left)):
+        area = flat.intersection(z)
+        if avoid is not None:
+            area = area.difference(avoid.buffer(1.0))
+        geoms = [g for g in getattr(area, "geoms", [area]) if g.geom_type == "Polygon"]
+        for g in sorted(geoms, key=lambda g: -g.area):
+            strokes = list(fit_label(text, g, th, prefer="center"))
+            if strokes:
+                out.append(strokes)
+                break
+    return out
 
 
 def key_id(st: RibStation) -> str:

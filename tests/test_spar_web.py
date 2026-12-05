@@ -372,3 +372,26 @@ def test_lower_web_tab_shorter_than_upper(webs):
         low, up = lengths
         assert up == pytest.approx(fs.spar_tab_length, abs=0.2)
         assert low == pytest.approx(fs.spar_tab_length - fs.spar_tab_lower_shorter, abs=0.2)
+
+
+@pytest.mark.parametrize("bed", [None, (170.0, 170.0)])  # 170 — модулі діляться Z-стиками
+def test_web_pieces_marked_in_and_out(example_dir, bed):
+    """Кожен шматок стінки: «IN» біля кінця до кореня, «OUT» — до законцівки (як на ключі
+    зламу), між ними ID."""
+    from shapely.geometry import LineString
+
+    from avia.parts2d.font import text_strokes
+
+    project, wing, parts = build(example_dir, bed=bed)
+    th = project.settings.parts.engrave_text_height
+    n_in, n_out = len(text_strokes("IN", th)), len(text_strokes("OUT", th))
+    assert any(p.id[-1].isdigit() for p in parts) == (bed is not None)
+    for q in parts:
+        assert not q.warnings, q.id
+        assert all(q.outline.contains(LineString(s)) for s in q.engrave)
+        n_id = len(text_strokes(q.id, th))
+        mine = q.engrave[len(q.engrave) - n_id - n_out - n_in :]
+        x_in = np.abs(np.vstack(mine[:n_in])[:, 0]).mean()
+        x_out = np.abs(np.vstack(mine[n_in : n_in + n_out])[:, 0]).mean()
+        x_id = np.abs(np.vstack(mine[n_in + n_out :])[:, 0]).mean()
+        assert x_in < x_id < x_out, q.id

@@ -579,7 +579,8 @@ def write_report(out: Path, data: ReportData) -> Path:
                     if fs.spar_tab_lower_shorter > 0
                     else ""
                 )
-                + "</li>"
+                + " Кінці кожного шматка стінки позначені: <b>IN</b> — до кореня, <b>OUT</b> — "
+                "до законцівки." + "</li>"
                 if fs.spar_tab_length > 0
                 else ""
             )
