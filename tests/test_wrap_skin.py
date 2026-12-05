@@ -185,7 +185,9 @@ def test_web_slots_on_spar_line(skins):
         web_like = [
             h for h in holes if h.area == pytest.approx(web_t * fs.spar_tab_length, rel=0.15)
         ]
-        assert len(web_like) >= 2 * n_web
+        lower = fs.spar_tab_length - fs.spar_tab_lower_shorter
+        web_low = [h for h in holes if h.area == pytest.approx(web_t * lower, rel=0.15)]
+        assert len(web_like) >= n_web and len(web_low) >= n_web  # верхні й коротші нижні
 
 
 # ------------------------------------------------- згин: довжина на глибині (skin-unfold)

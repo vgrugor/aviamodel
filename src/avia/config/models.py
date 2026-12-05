@@ -132,6 +132,9 @@ class FoamSettings(Strict):
     spar_tab_length: Annotated[float, Field(ge=0)] = 12.0
     """Виступи стінки лонжерона зверху й знизу в наскрізні пази обшивки: довжина вздовж
     розмаху, мм (0 — без виступів)."""
+    spar_tab_lower_shorter: Annotated[float, Field(ge=0)] = 3.0
+    """Нижній виступ стінки коротший за верхній на стільки, мм (центр той самий): низ і верх
+    стінки розрізняються на око під час збирання."""
     spar_tab_pitch: Annotated[float, Field(ge=0)] = 0.0
     """Найменша відстань між виступами стінки, мм; 0 — у кожному прольоті між нервюрами."""
     joint_rib_gap: Annotated[float, Field(ge=0)] = 0.3

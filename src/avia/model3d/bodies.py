@@ -520,7 +520,7 @@ def _tab_slot_boxes(asm: Assembly, sts: list) -> list[trimesh.Trimesh]:
 
 def _web_slot_boxes(asm: Assembly, panel: int) -> list[trimesh.Trimesh]:
     """Бруски пазів під виступи стінки лонжерона на панелі (права половина)."""
-    from ..parts2d.spar_web import web_point, web_tabs
+    from ..parts2d.spar_web import surface_w, tab_span, web_point, web_tabs
 
     project, wing = asm.project, asm.wing
     wm = project.spec.wing.materials
@@ -533,11 +533,15 @@ def _web_slot_boxes(asm: Assembly, panel: int) -> list[trimesh.Trimesh]:
     for tab in web_tabs(project, wing):
         if tab.panel != panel:
             continue
-        tf = np.eye(4)
-        tf[:3, 0], tf[:3, 1], tf[:3, 2] = _E_X, p.e_s, p.e_n
-        tf[:3, 3] = web_point(wing, panel, 0.5 * (tab.t0 + tab.t1), 0.0)
-        ext = (web.thickness.measured + cl, (tab.t1 - tab.t0) * p.length + cl, 2 * p.chord0)
-        out.append(trimesh.creation.box(extents=ext, transform=tf))
+        mid = 0.5 * sum(surface_w(wing, panel, 0.5 * (tab.t0 + tab.t1)))
+        h = p.chord0  # з запасом за поверхню
+        for lower in (True, False):  # нижній коротший — по обидва боки середини профілю
+            t0, t1 = tab_span(project, wing, tab, lower)
+            tf = np.eye(4)
+            tf[:3, 0], tf[:3, 1], tf[:3, 2] = _E_X, p.e_s, p.e_n
+            tf[:3, 3] = web_point(wing, panel, 0.5 * (t0 + t1), mid + (-0.5 if lower else 0.5) * h)
+            ext = (web.thickness.measured + cl, (t1 - t0) * p.length + cl, h)
+            out.append(trimesh.creation.box(extents=ext, transform=tf))
     return out
 
 

@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import numpy as np
 import pytest
 import yaml
 from foam_support import make_foam_project
@@ -339,3 +340,35 @@ def test_outline_survives_nesting_moves(example_dir, tip_chord):
             for d in (0.0, 1.0, 123.456, 1000.0):
                 g = affinity.translate(affinity.rotate(q.outline, ang, origin=(0, 0)), d, d)
                 assert g.is_valid, (q.id, ang, d)
+
+
+def test_lower_web_tab_shorter_than_upper(webs):
+    """Нижній виступ стінки коротший за верхній на spar_tab_lower_shorter (центр той самий):
+    низ стінки не сплутати з верхом на збиранні."""
+    from avia.parts2d.spar_web import surface_w, web_point, web_tabs
+
+    project, wing, parts = webs
+    fs = project.settings.foam
+    assert fs.spar_tab_lower_shorter == 3.0
+    whole = unary_union([p.outline for p in parts])
+    for tab in web_tabs(project, wing):
+        p = wing.panels[tab.panel]
+        tc = 0.5 * (tab.t0 + tab.t1)
+        lengths = []
+        for side, inward in ((0, 0.3), (1, -0.3)):  # низ, верх: смуга біля самої поверхні
+            ts = np.linspace(tc - 20 / p.length, tc + 20 / p.length, 801)
+            inside = [
+                t
+                for t in ts
+                if whole.contains(
+                    Point(
+                        *web_point(
+                            wing, tab.panel, t, surface_w(wing, tab.panel, t)[side] + inward
+                        )[1:]
+                    )
+                )
+            ]
+            lengths.append((max(inside) - min(inside)) * p.length)
+        low, up = lengths
+        assert up == pytest.approx(fs.spar_tab_length, abs=0.2)
+        assert low == pytest.approx(fs.spar_tab_length - fs.spar_tab_lower_shorter, abs=0.2)

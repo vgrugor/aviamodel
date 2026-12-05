@@ -297,15 +297,27 @@ def web_tabs(project: Project, wing: WingGeometry) -> list[WebTab]:
     return out
 
 
+def tab_span(project: Project, wing: WingGeometry, tab: WebTab, lower: bool) -> tuple[float, float]:
+    """(t0, t1) виступу стінки зверху чи знизу: нижній коротший на
+    ``foam.spar_tab_lower_shorter`` з тим самим центром — низ стінки не сплутати з верхом."""
+    if not lower:
+        return tab.t0, tab.t1
+    length = wing.panels[tab.panel].length
+    full = (tab.t1 - tab.t0) * length
+    new = max(full - project.settings.foam.spar_tab_lower_shorter, 0.4 * full)
+    tc, dt = 0.5 * (tab.t0 + tab.t1), 0.5 * new / length
+    return tc - dt, tc + dt
+
+
 def _tab_polygons(project: Project, wing: WingGeometry) -> list[Polygon]:
     """Виступи стінки в системі деталі (Y, Z), обидві половини; з перекриттям 0.5 мм
     у тіло стінки, щоб злитися з ним."""
     skin = _sheet(project, project.spec.wing.materials.skin).thickness.measured
     out = []
     for tab in web_tabs(project, wing):
-        for side in (0, 1):  # низ, верх
+        for side in (0, 1):  # низ (коротший), верх
             pts = []
-            for t in (tab.t0, tab.t1):
+            for t in tab_span(project, wing, tab, lower=side == 0):
                 w_out = surface_w(wing, tab.panel, t)[side]
                 w_in = w_out + (skin + 0.5) * (1 if side == 0 else -1)
                 pts.append((t, w_out, w_in))

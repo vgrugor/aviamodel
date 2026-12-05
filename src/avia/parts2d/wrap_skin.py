@@ -274,7 +274,7 @@ def web_slots(
     b2,  # noqa: ANN001
 ) -> list[Polygon]:
     """Наскрізні пази під виступи стінки лонжерона на панелі (система розгортки)."""
-    from .spar_web import web_tabs
+    from .spar_web import tab_span, web_tabs
 
     wm = project.spec.wing.materials
     skin = project.materials[wm.skin]
@@ -293,11 +293,12 @@ def web_slots(
         curve = wrap_curve_2d(st)
         u = wing.spar_position * st.chord
         le = N_SIDE - 1
-        for lo, hi in ((0, le), (le, len(curve) - 1)):
+        for lo, hi in ((0, le), (le, len(curve) - 1)):  # низ (коротший), верх
             k0, k1 = sorted(
                 (_index_at_u(curve, lo, hi, u - half_w), _index_at_u(curve, lo, hi, u + half_w))
             )
-            out.append(_patch(a2, b2, k0, k1, tab.t0 - dt, tab.t1 + dt))
+            t0, t1 = tab_span(project, wing, tab, lower=lo == 0)
+            out.append(_patch(a2, b2, k0, k1, t0 - dt, t1 + dt))
     return out
 
 
