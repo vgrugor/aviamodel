@@ -143,8 +143,8 @@ class Pushrod:
 class TailGeometry:
     stab: ControlSurfaceGeom
     fin: ControlSurfaceGeom
-    fin_tab: tuple[float, float]
-    """Діапазон x шипа кіля (і паза в стабілізаторі)."""
+    fin_tabs: tuple[tuple[float, float], ...]
+    """Діапазони x шипів кіля (і пазів у стабілізаторі)."""
     stab_z_bottom: float
     """Z низу стабілізатора в системі моделі на шарнірі руля висоти."""
     servo_tray_x: tuple[float, float] | None
@@ -156,6 +156,17 @@ class TailGeometry:
     @property
     def controlled(self) -> bool:
         return self.stab.controlled
+
+
+def fin_tabs(x0: float, x1: float, length: float) -> tuple[tuple[float, float], ...]:
+    """Шипи кіля на спільній хорді [x0, x1]: два по ``length`` з центрами на ¼ і ¾ — паз
+    уздовж усієї хорди лишав половинки стабілізатора на двох вузьких перемичках біля кромок.
+    Коротка спільна хорда (менше 3 × length) — один шип посередині."""
+    span = x1 - x0
+    if span < 3 * length:
+        c, h = 0.5 * (x0 + x1), 0.5 * min(length, span)
+        return ((c - h, c + h),)
+    return tuple((c - length / 2, c + length / 2) for c in (x0 + 0.25 * span, x0 + 0.75 * span))
 
 
 def _sheet(project: Project, mid: str) -> SheetMaterial:
@@ -266,7 +277,7 @@ def _build_solid_tail(project: Project, fg: FuselageGeometry) -> TailGeometry:
     return TailGeometry(
         stab=stab,
         fin=fin,
-        fin_tab=(x0, x1),
+        fin_tabs=fin_tabs(x0, x1, project.settings.tail.fin_tab_length),
         stab_z_bottom=z_stab_bottom,
         servo_tray_x=None,
         servo_tray_width=0.0,
@@ -404,7 +415,7 @@ def build_tail(project: Project, fg: FuselageGeometry) -> TailGeometry:
     return TailGeometry(
         stab=stab,
         fin=fin,
-        fin_tab=(x0, x1),
+        fin_tabs=fin_tabs(x0, x1, project.settings.tail.fin_tab_length),
         stab_z_bottom=z_stab_bottom,
         servo_tray_x=tray_x,
         servo_tray_width=inner,

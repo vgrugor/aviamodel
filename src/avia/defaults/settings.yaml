@@ -54,6 +54,7 @@ tail:
   hinge_pitch: 60                # крок міток під CA-петлі, мм
   horn_base_length: 20           # основа кабанчика, мм
   horn_hole_diameter: 1.6        # отвір під тягу / Z-згин, мм
+  fin_tab_length: 12             # два шипи кіля в пази стабілізатора по стільки мм
   thickness_by_area:             # рекомендована товщина листа оперення за площею
     - {max_area: 4.0, thickness: 3.0}     # дм² → мм (емпірично, уточнюйте)
     - {max_area: 7.0, thickness: 4.0}

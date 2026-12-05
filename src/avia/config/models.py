@@ -97,6 +97,9 @@ class TailSettings(Strict):
     horn_base_length: Positive
     horn_hole_diameter: Positive
     thickness_by_area: Annotated[list[ThicknessRule], Field(min_length=1)]
+    fin_tab_length: Positive = 12.0
+    """Шипи кіля в пази стабілізатора: два по стільки мм (на ¼ і ¾ спільної хорди) — між
+    пазами й кромками лишається суцільний стабілізатор; коротка спільна хорда — один шип."""
 
 
 class ServoSettings(Strict):

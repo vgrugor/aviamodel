@@ -74,12 +74,15 @@ def test_surfaces_split_by_hinge_gap(tail):
 
 def test_fin_tab_matches_stab_slot(tail):
     project, _, tg, parts = tail
-    (slot,) = rect_holes(parts["T-STAB"])
-    minx, miny, maxx, maxy = slot.bounds
-    x0, x1 = tg.fin_tab
-    assert (minx, maxx) == pytest.approx((x0, x1))
+    slots = sorted(rect_holes(parts["T-STAB"]), key=lambda h: h.bounds[0])
+    assert len(slots) == len(tg.fin_tabs) == 2
     fin_t = project.materials["balsa-3"].thickness.measured
-    assert maxy - miny == pytest.approx(fin_t + project.materials["balsa-3"].laser.fit_clearance)
+    for slot, (x0, x1) in zip(slots, tg.fin_tabs, strict=True):
+        minx, miny, maxx, maxy = slot.bounds
+        assert (minx, maxx) == pytest.approx((x0, x1))
+        assert maxy - miny == pytest.approx(
+            fin_t + project.materials["balsa-3"].laser.fit_clearance
+        )
     # шип кіля — на всю товщину стабілізатора під коренем
     _, fminy, _, _ = parts["T-FIN"].outline.bounds
     assert fminy == pytest.approx(-tg.stab.thickness)

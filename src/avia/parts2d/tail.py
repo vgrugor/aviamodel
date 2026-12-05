@@ -111,22 +111,13 @@ def build_tail_parts(project: Project, tg: TailGeometry) -> list[Part2D]:
 
     fin_t = tg.fin.thickness
     stab_m = _sheet(project, tg.stab.material)
-    x0, x1 = tg.fin_tab
     fin_slot_w = fin_t + stab_m.laser.fit_clearance
+    slots = unary_union([box(a, -fin_slot_w / 2, b, fin_slot_w / 2) for a, b in tg.fin_tabs])
 
-    surface_parts(
-        tg.stab,
-        "T-STAB",
-        "T-ELEV",
-        lambda p: p.difference(box(x0, -fin_slot_w / 2, x1, fin_slot_w / 2)),
-    )
+    surface_parts(tg.stab, "T-STAB", "T-ELEV", lambda p: p.difference(slots))
     stab_t = tg.stab.thickness
-    surface_parts(
-        tg.fin,
-        "T-FIN",
-        "T-RUDDER",
-        lambda p: unary_union([p, box(x0, -stab_t, x1, 0.01)]),
-    )
+    tabs = [box(a, -stab_t, b, 0.01) for a, b in tg.fin_tabs]
+    surface_parts(tg.fin, "T-FIN", "T-RUDDER", lambda p: unary_union([p, *tabs]))
 
     if horn_m is not None and tg.controlled:
         for cs, pid in ((tg.stab, "T-HORN-E"), (tg.fin, "T-HORN-R")):
