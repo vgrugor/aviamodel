@@ -190,6 +190,41 @@ def test_web_slots_on_spar_line(skins):
         assert len(web_like) >= n_web and len(web_low) >= n_web  # верхні й коротші нижні
 
 
+def test_slots_on_station_planes_with_slanted_break_edge(example_dir):
+    """Кінцевий край W1 — нервюра зламу в бісекторній площині: твірні розгортки від кореня до
+    зламу різної довжини (верх коротший за низ). Пази — на площині своєї нервюри / виступу
+    стінки, а не на тій самій частці твірної: верхній і нижній паз однієї нервюри — на тій
+    самій відстані від кореневого краю вздовж розмаху."""
+    from shapely.geometry import LineString, Polygon
+
+    from avia.parts2d.foam_ribs import tab_ranges
+    from avia.parts2d.spar_web import web_tabs
+
+    project, wing, parts = build(example_dir, depth=None)
+    q = parts["W1-SKIN-R"]
+    sts = panel_stations(wing, 0)
+    assert sts[-1].v_scale > 1.001  # злам — край обшивки скошений
+    fold = LineString(q.engrave[0])
+    f0, f1 = np.asarray(fold.coords[0]), np.asarray(fold.coords[-1])
+    d = (f1 - f0) / np.linalg.norm(f1 - f0)
+    holes = [Polygon(h) for h in q.outline.interiors]
+
+    def along(h: Polygon) -> float:
+        return float(np.dot(np.asarray(h.centroid.coords[0]) - f0, d))
+
+    p = wing.panels[0]
+    targets = [st.y - sts[0].y for st in sts[1:-1] if tab_ranges(project, wing, st)]
+    targets += [(0.5 * (t.t0 + t.t1)) * p.length for t in web_tabs(project, wing) if t.panel == 0]
+    for y in targets:
+        at = [h for h in holes if abs(along(h) - y) < 3.0]
+        assert len(at) == 2, y  # верх і низ
+        # уздовж лінії згину: обидва — на відстані площини від кореня (кореневий край розгортки
+        # трохи вигнутий через звуження — ±0.3 мм), і верх точно навпроти низу
+        lo, up = (along(h) for h in at)
+        assert lo == pytest.approx(y, abs=0.4) and up == pytest.approx(y, abs=0.4), y
+        assert up == pytest.approx(lo, abs=0.1), y
+
+
 # ------------------------------------------------- згин: довжина на глибині (skin-unfold)
 
 

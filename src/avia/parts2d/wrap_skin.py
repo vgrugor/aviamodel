@@ -162,28 +162,63 @@ def _at(edge: np.ndarray, k: float) -> np.ndarray:
     return (1 - f) * edge[i] + f * edge[i + 1]
 
 
+def _plane_frac(a3: np.ndarray, b3: np.ndarray, k: float, origin, normal) -> float:  # noqa: ANN001
+    """Частка твірної k (від a3 до b3), на якій вона перетинає площину (origin, normal).
+
+    Не (y − y0)/(y1 − y0): край панелі на зламі лежить у бісекторній площині, тож твірні
+    різної довжини (над носком — довша, під — коротша), і та сама частка на верху й на низу
+    — різні місця вздовж розмаху."""
+    pa, pb = _at(a3, k), _at(b3, k)
+    n = np.asarray(normal, dtype=float)
+    return float(np.dot(np.asarray(origin) - pa, n) / np.dot(pb - pa, n))
+
+
+def _plane_patch(
+    a3: np.ndarray,
+    b3: np.ndarray,
+    a2: np.ndarray,
+    b2: np.ndarray,
+    k0: float,
+    k1: float,
+    planes: tuple,  # ((origin, normal), (origin, normal))
+) -> Polygon:
+    """Як ``_patch``, але межі вздовж розмаху — площини в просторі моделі."""
+    ks = np.linspace(k0, k1, 6)
+    rows = []
+    for o, n in planes:
+        rows.append(
+            [
+                (1 - t) * _at(a2, k) + t * _at(b2, k)
+                for k in ks
+                for t in (_plane_frac(a3, b3, k, o, n),)
+            ]
+        )
+    return Polygon(np.vstack([rows[0], rows[1][::-1]])).buffer(0)
+
+
 def tab_slots(
     project: Project,
     wing: WingGeometry,
     sts: list[RibStation],
+    a3: np.ndarray,
+    b3: np.ndarray,
     a2: np.ndarray,
     b2: np.ndarray,
 ) -> list[Polygon]:
     """Наскрізні пази під виступи нервюр у системі розгортки (a2 — перша станція панелі,
-    b2 — остання)."""
+    b2 — остання; a3, b3 — ті самі краї в просторі моделі): на площині нервюри."""
     from .foam_ribs import side_range, tab_ranges
 
     wm = project.spec.wing.materials
     skin = project.materials[wm.skin]
     assert isinstance(skin, SheetMaterial)
     cl = skin.laser.fit_clearance
-    y0, y1 = sts[0].y, sts[-1].y
     out = []
     for st in sts[1:-1]:
         rib = project.materials[wm.heavy_rib if st.heavy else wm.rib]
         assert isinstance(rib, SheetMaterial)
         w = rib.thickness.measured + cl
-        t = (st.y - y0) / (y1 - y0)
+        normal = np.cross([1.0, 0.0, 0.0], st.e_n)  # площина нервюри: вісь u і вісь v
         curve = wrap_curve_2d(st)
         le = N_SIDE - 1
         for r, (lo, hi) in (
@@ -199,6 +234,7 @@ def tab_slots(
             for k in ks:
                 pa, pb = _at(a2, k), _at(b2, k)
                 d = (pb - pa) / np.linalg.norm(pb - pa)
+                t = _plane_frac(a3, b3, k, st.origin, normal)
                 c = (1 - t) * pa + t * pb
                 side_a.append(c - d * w / 2)
                 side_b.append(c + d * w / 2)
@@ -272,10 +308,13 @@ def web_slots(
     wing: WingGeometry,
     panel: int,
     sts: list[RibStation],
+    a3,
+    b3,
     a2,
     b2,  # noqa: ANN001
 ) -> list[Polygon]:
-    """Наскрізні пази під виступи стінки лонжерона на панелі (система розгортки)."""
+    """Наскрізні пази під виступи стінки лонжерона на панелі (система розгортки): уздовж
+    розмаху — між площинами кінців виступу (⟂ панелі)."""
     from .spar_web import tab_span, web_tabs
 
     wm = project.spec.wing.materials
@@ -286,6 +325,7 @@ def web_slots(
     half_w = 0.5 * (web.thickness.measured + cl)
     p = wing.panels[panel]
     dt = 0.5 * cl / p.length
+    e_s = p.e_s
     out = []
     for tab in web_tabs(project, wing):
         if tab.panel != panel:
@@ -300,7 +340,8 @@ def web_slots(
                 (_index_at_u(curve, lo, hi, u - half_w), _index_at_u(curve, lo, hi, u + half_w))
             )
             t0, t1 = tab_span(project, wing, tab, lower=lo == 0)
-            out.append(_patch(a2, b2, k0, k1, t0 - dt, t1 + dt))
+            planes = ((p.le_point(t0 - dt), e_s), (p.le_point(t1 + dt), e_s))
+            out.append(_plane_patch(a3, b3, a2, b2, k0, k1, planes))
     return out
 
 
@@ -363,8 +404,8 @@ def build_wrap_skin_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
 
         poly = Polygon(np.vstack([a2, b2[::-1]])).buffer(0)
         slots = (
-            tab_slots(project, wing, sts, a2, b2)
-            + web_slots(project, wing, p.index, sts, a2, b2)
+            tab_slots(project, wing, sts, a3, b3, a2, b2)
+            + web_slots(project, wing, p.index, sts, a3, b3, a2, b2)
             + end_notches(project, wing, p.index, sts, a3, b3, a2, b2)
         )
         if slots:
