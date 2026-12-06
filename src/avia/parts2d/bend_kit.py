@@ -1,5 +1,5 @@
 """Пробний набір згину обшивки (skin-unfold): дві нервюри, шматок стінки лонжерона й смужка
-обшивки з лінійками.
+обшивки.
 
 Перевірка розгортки до різання всієї обшивки: смужка — шматок розгортки першої панелі між
 двома сусідніми проміжними нервюрами з виступами (з запасом ``STRIP_MARGIN`` за кожною), з
@@ -13,10 +13,9 @@
 пази смужки, загнути по носку (скотч — як на обшивці). Верхні пази мають сісти на верхні
 виступи, а кінці біля ЗК — зійтися.
 
-Лінійки: біля обох кінців смужки поперечні риски через 1 мм (довші — через 5) на всю ширину
-— їх видно й з торця, коли кінці лягають один на одного. Риска верхньої лінійки, на якій
-закінчується нижній кінець, — на скільки верх виходить за низ (Δ > 0); риска нижньої
-лінійки, на якій закінчується верхній, — на скільки верх не доходить (Δ < 0). Δ — у
+Без лінійок на кінцях: кінці біля ЗК сточуються на скіс під склейку, гравіювання там не
+видно. Δ — на скільки верхній кінець виходить за нижній (не доходить — від'ємне), міряти
+звичайною лінійкою — у
 ``calibration.yaml → bend_tests``: програма уточнить ``skin_neutral_depth``. Якщо сусідньої
 нервюри з виступами немає — набір з однією нервюрою.
 """
@@ -38,8 +37,6 @@ from .part import Part2D
 
 STRIP_MARGIN = 12.0
 """Смужка й шматок стінки виходять за крайні нервюри на стільки вздовж розмаху, мм."""
-RULER = 20
-"""Довжина лінійки від кінця смужки, мм."""
 MARK_H = 2.5
 
 
@@ -107,21 +104,6 @@ def per_mm(project: Project, wing: WingGeometry, st: RibStation) -> float:
     return 1.0 / (t * bend_turn(st, 0.5 * (r[0] + r[1])))
 
 
-def _ruler(strip: Polygon, end: np.ndarray, inward: np.ndarray, half: float) -> list:
-    """Риски від кінця смужки ``end`` (точка на осі смужки) усередину, обрізані по смужці."""
-    out = []
-    across = np.array([1.0, 0.0])
-    inner = strip.buffer(-0.5)
-    for mm in range(1, RULER + 1):
-        p = end + inward * mm
-        h = half if mm % 5 == 0 else 0.45 * half
-        cut = LineString([p - across * h, p + across * h]).intersection(inner)
-        for g in getattr(cut, "geoms", [cut]):
-            if g.geom_type == "LineString" and g.length > 1.0:
-                out.append(np.asarray(g.coords))
-    return out
-
-
 def _web_piece(project: Project, wing: WingGeometry, y0: float, y1: float) -> Part2D | None:
     """Відрізок стінки W1-WEB-R між Y = y0…y1 (система деталі стінки — Y, Z моделі)."""
     from .spar_web import build_spar_web_parts
@@ -182,9 +164,6 @@ def make_bend_kit(project: Project, wing: WingGeometry) -> BendKit | None:
     # кінці смужки — по її осі (край ЗК у розгортці трохи скошений)
     col = strip.intersection(LineString([(xc, miny - 10), (xc, maxy + 10)]))
     _, sy0, _, sy1 = col.bounds
-    half = 0.5 * (x1 - x0)
-    lines += _ruler(strip, np.array([xc, sy0]), np.array([0.0, 1.0]), half)
-    lines += _ruler(strip, np.array([xc, sy1]), np.array([0.0, -1.0]), half)
     depth = project.settings.foam.skin_neutral_depth
     text = engrave_safe(f"{sts[0].id} D{depth:.2f}")
     tw = text_width(text, MARK_H)

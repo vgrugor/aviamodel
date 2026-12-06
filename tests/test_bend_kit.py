@@ -10,7 +10,7 @@ from avia.calibration import calibrate
 from avia.cli import main
 from avia.config import load_project
 from avia.geometry import build_wing
-from avia.parts2d.bend_kit import RULER, STRIP_MARGIN, make_bend_kit
+from avia.parts2d.bend_kit import STRIP_MARGIN, make_bend_kit
 from avia.sizing import run_sizing
 
 
@@ -21,7 +21,7 @@ def build(d):
     return project, build_wing(project, AirfoilLibrary.for_project(project))
 
 
-def test_kit_strip_spans_two_ribs_with_web_slots_fold_and_rulers(example_dir):
+def test_kit_strip_spans_two_ribs_with_web_slots_and_fold(example_dir):
     project, wing = build(example_dir)
     kit = make_bend_kit(project, wing)
     assert kit is not None and len(kit.stations) == 2
@@ -37,9 +37,9 @@ def test_kit_strip_spans_two_ribs_with_web_slots_fold_and_rulers(example_dir):
     web_holes = [h for h in holes if h not in rib_holes]
     assert len(rib_holes) == 4  # низ і верх під кожну з двох нервюр
     assert len(web_holes) == 2  # низ і верх під виступ стінки між ними
-    # лінія згину між пазами; риски лінійок — по RULER на кожному кінці
+    # без лінійок біля ЗК: кінці сточуються під склейку — поперечних рисок немає
     ticks = [e for e in strip.engrave if len(e) == 2 and abs(e[0][1] - e[1][1]) < 1e-9]
-    assert len(ticks) >= 2 * RULER
+    assert not ticks
     assert kit.depth == project.settings.foam.skin_neutral_depth
     assert 0.05 < kit.per_mm < 0.2
 
@@ -90,14 +90,3 @@ def test_calibration_updates_depth(example_dir):
     project = load_project(example_dir / "project.yaml")
     new, _ = calibrate(project, before)
     assert new.settings.foam.skin_neutral_depth < 1.0
-
-
-def test_ruler_starts_at_strip_ends(example_dir):
-    project, wing = build(example_dir)
-    strip = make_bend_kit(project, wing).strip
-    xc = 0.5 * (strip.outline.bounds[0] + strip.outline.bounds[2])
-    col = strip.outline.intersection(LineString([(xc, -1e3), (xc, 1e3)]))
-    y0, y1 = col.bounds[1], col.bounds[3]
-    ys = sorted(e[0][1] for e in strip.engrave if len(e) == 2 and abs(e[0][1] - e[1][1]) < 1e-9)
-    assert ys[0] == pytest.approx(y0 + 1.0, abs=0.01)
-    assert ys[-1] == pytest.approx(y1 - 1.0, abs=0.01)

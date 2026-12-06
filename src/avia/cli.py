@@ -464,7 +464,7 @@ def _comb(args: argparse.Namespace) -> int:
 
 
 def _bend_kit(project, out_dir: Path) -> int:  # noqa: ANN001
-    """Пробний набір згину обшивки: дві нервюри, шматок стінки й смужка розгортки з лінійками
+    """Пробний набір згину обшивки: дві нервюри, шматок стінки й смужка розгортки
     (skin-unfold)."""
     from .geometry import build_wing
     from .parts2d.bend_kit import make_bend_kit
@@ -492,7 +492,7 @@ def _bend_kit(project, out_dir: Path) -> int:  # noqa: ANN001
     print(
         "Пробний згин: стінку — у нижні пази смужки, нервюри "
         f"{ribs} — у прорізи стінки й нижні пази, скотч як на обшивці, загнути по "
-        "носку. Верх виходить за низ на Δ мм (риска верхньої лінійки під нижнім кінцем) — "
+        "носку. Верх виходить за низ на Δ мм (міряти лінійкою; не доходить — мінус) — "
         f"у calibration.yaml → bend_tests: delta: Δ, depth: {kit.depth:g}; "
         f"1 мм ≈ {kit.per_mm:+.3f} до skin_neutral_depth."
     )
