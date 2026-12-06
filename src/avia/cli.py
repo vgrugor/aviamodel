@@ -492,9 +492,11 @@ def _bend_kit(project, out_dir: Path) -> int:  # noqa: ANN001
     print(
         "Пробний згин: стінку — у нижні пази смужки, нервюри "
         f"{ribs} — у прорізи стінки й нижні пази, скотч як на обшивці, загнути по "
-        "носку. Верх виходить за низ на Δ мм (міряти лінійкою; не доходить — мінус) — "
-        f"у calibration.yaml → bend_tests: delta: Δ, depth: {kit.depth:g}; "
-        f"1 мм ≈ {kit.per_mm:+.3f} до skin_neutral_depth."
+        "носку. Лінійкою: на скільки лінія згину лягла за носок на верх (fold_offset, на "
+        "низ — мінус) і на скільки верхній кінець виходить за нижній біля ЗК (delta, не "
+        "доходить — мінус) — у calibration.yaml → bend_tests: delta: Δ, fold_offset: F, "
+        f"depth_lower: {kit.depth_lower:g}, depth_upper: {kit.depth_upper:g}. "
+        f"1 мм ≈ {kit.per_mm_lower:.3f} глибини низу, {kit.per_mm_upper:.3f} — верху."
     )
     return 0
 

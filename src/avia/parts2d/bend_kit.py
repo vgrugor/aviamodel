@@ -4,7 +4,8 @@
 Перевірка розгортки до різання всієї обшивки: смужка — шматок розгортки першої панелі між
 двома сусідніми проміжними нервюрами з виступами (з запасом ``STRIP_MARGIN`` за кожною), з
 їхніми пазами, пазами під виступи стінки між ними, лінією згину й лініями скосу — як у
-справжній обшивці, з поточним ``foam.skin_neutral_depth``. Широка смужка гнеться, як лист
+справжній обшивці, з поточними глибинами згину низу й верху (``foam.skin_neutral_depth``,
+``_lower``, ``_upper``). Широка смужка гнеться, як лист
 обшивки (пластина), а не як вузька балка — вузька смужка з тим самим скотчем показала
 інакше, ніж повна обшивка. Шматок стінки — той самий відрізок стінки W1-WEB-R з прорізами
 «у замок» під обидві нервюри й виступами.
@@ -14,9 +15,11 @@
 виступи, а кінці біля ЗК — зійтися.
 
 Без лінійок на кінцях: кінці біля ЗК сточуються на скіс під склейку, гравіювання там не
-видно. Δ — на скільки верхній кінець виходить за нижній (не доходить — від'ємне), міряти
-звичайною лінійкою — у
-``calibration.yaml → bend_tests``: програма уточнить ``skin_neutral_depth``. Якщо сусідньої
+видно. Два виміри звичайною лінійкою, коли нижні пази сидять на нижніх виступах:
+``fold_offset`` — на скільки лінія згину лягла за найпередню точку носка на верх (на низ —
+мінус): уточнює глибину нижньої половини; ``delta`` — на скільки верхній кінець виходить за
+нижній біля ЗК (не доходить — мінус): разом з першим — глибину верхньої. Обидва — у
+``calibration.yaml → bend_tests``. Якщо сусідньої
 нервюри з виступами немає — набір з однією нервюрою.
 """
 
@@ -48,11 +51,20 @@ class BendKit:
     """Шматок стінки лонжерона між нервюрами (None — стінки немає)."""
     strip: Part2D
     stations: tuple[RibStation, ...]
-    depth: float
-    """``foam.skin_neutral_depth``, з яким вирізано смужку."""
-    per_mm: float
-    """На скільки змінити глибину на 1 мм Δ: 1 / (товщина × кут від нижнього виступу до ЗК
-    верху)."""
+    depth_lower: float
+    """Глибина нижньої половини, з якою вирізано смужку."""
+    depth_upper: float
+    """Глибина верхньої половини, з якою вирізано смужку."""
+    per_mm_lower: float
+    """На скільки змінити глибину низу на 1 мм зайвої довжини від нижнього виступу до лінії
+    згину (``side_per_mm``)."""
+    per_mm_upper: float
+    """На скільки змінити глибину верху на 1 мм зайвої довжини від лінії згину до верхньої
+    ЗК."""
+
+    @property
+    def label(self) -> str:
+        return depth_label(self.depth_lower, self.depth_upper)
 
     @property
     def station(self) -> RibStation:
@@ -62,6 +74,13 @@ class BendKit:
     def frame(self) -> tuple[Part2D, ...]:
         """Нервюри й стінка — усе, що ріжеться не з обшивки."""
         return (*self.ribs, *((self.web,) if self.web else ()))
+
+
+def depth_label(d_lo: float, d_up: float) -> str:
+    """D<глибина> або D<низ>/<верх> — гравіюється на смужці."""
+    if abs(d_lo - d_up) < 5e-3:
+        return f"D{d_lo:.2f}"
+    return f"D{d_lo:.2f}/{d_up:.2f}"
 
 
 def _usable(project: Project, wing: WingGeometry, st: RibStation) -> bool:
@@ -95,13 +114,39 @@ def test_stations(project: Project, wing: WingGeometry) -> tuple[RibStation, ...
     return (st, nxt) if nxt is not None and _usable(project, wing, nxt) else (st,)
 
 
-def per_mm(project: Project, wing: WingGeometry, st: RibStation) -> float:
+def side_lengths(
+    project: Project, wing: WingGeometry, st: RibStation, d_lo: float, d_up: float
+) -> tuple[float, float]:
+    """(від нижнього виступу до лінії згину, від лінії згину до верхньої ЗК), мм — як у
+    розгортці з глибинами низу ``d_lo`` і верху ``d_up`` (у товщинах)."""
     from .foam_ribs import tab_ranges
-    from .wrap_skin import bend_turn
+    from .wrap_skin import N_SIDE, _index_at_u, neutral_edge, wrap_curve_2d
 
     (r,) = tab_ranges(project, wing, st)
     t = project.materials[project.spec.wing.materials.skin].thickness.measured
-    return 1.0 / (t * bend_turn(st, 0.5 * (r[0] + r[1])))
+    c = wrap_curve_2d(st)
+    le = N_SIDE - 1
+    e = neutral_edge(c.copy(), c, (d_lo * t, d_up * t), le)
+    s = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(e, axis=0), axis=1))])
+    k_tab = _index_at_u(c, 0, le, 0.5 * (r[0] + r[1]))
+    return float(s[le] - np.interp(k_tab, np.arange(len(s)), s)), float(s[-1] - s[le])
+
+
+def side_per_mm(
+    project: Project, wing: WingGeometry, st: RibStation, d_lo: float, d_up: float
+) -> tuple[float, float]:
+    """(низ, верх): на скільки змінити глибину на 1 мм зайвої довжини половини — за самою
+    розгорткою (чисельна похідна): біля гострого носка вкорочення обмежене, тож довжина
+    реагує на глибину слабше, ніж товщина × кут згину."""
+    h = 0.05
+
+    def rate(side: int, d: float) -> float:
+        a, b = max(0.0, d - h), min(2.0, d + h)
+        la = side_lengths(project, wing, st, *((a, d_up) if side == 0 else (d_lo, a)))[side]
+        lb = side_lengths(project, wing, st, *((b, d_up) if side == 0 else (d_lo, b)))[side]
+        return 1.0 / max(abs(lb - la) / (b - a), 1e-6)
+
+    return rate(0, d_lo), rate(1, d_up)
 
 
 def _web_piece(project: Project, wing: WingGeometry, y0: float, y1: float) -> Part2D | None:
@@ -124,7 +169,7 @@ def _web_piece(project: Project, wing: WingGeometry, y0: float, y1: float) -> Pa
 
 def make_bend_kit(project: Project, wing: WingGeometry) -> BendKit | None:
     from .foam_ribs import build_foam_rib_parts, tab_ranges
-    from .wrap_skin import build_wrap_skin_parts, panel_stations
+    from .wrap_skin import build_wrap_skin_parts, neutral_depths, panel_stations
 
     sts = test_stations(project, wing)
     if not sts:
@@ -164,8 +209,9 @@ def make_bend_kit(project: Project, wing: WingGeometry) -> BendKit | None:
     # кінці смужки — по її осі (край ЗК у розгортці трохи скошений)
     col = strip.intersection(LineString([(xc, miny - 10), (xc, maxy + 10)]))
     _, sy0, _, sy1 = col.bounds
-    depth = project.settings.foam.skin_neutral_depth
-    text = engrave_safe(f"{sts[0].id} D{depth:.2f}")
+    d_lo, d_up = neutral_depths(project)
+    k_lo, k_up = side_per_mm(project, wing, sts[0], d_lo, d_up)
+    text = engrave_safe(f"{sts[0].id} {depth_label(d_lo, d_up)}")
     tw = text_width(text, MARK_H)
     # підпис уздовж смужки між нижнім пазом першої нервюри й лінією згину, збоку від неї
     # (посередині між нервюрами — паз стінки); поворот на 90° проти год.
@@ -185,4 +231,4 @@ def make_bend_kit(project: Project, wing: WingGeometry) -> BendKit | None:
     )
     ys = [st.y for st in sts]
     web = _web_piece(project, wing, min(ys) - STRIP_MARGIN, max(ys) + STRIP_MARGIN)
-    return BendKit(rib_parts, web, strip_part, sts, depth, per_mm(project, wing, sts[0]))
+    return BendKit(rib_parts, web, strip_part, sts, d_lo, d_up, k_lo, k_up)

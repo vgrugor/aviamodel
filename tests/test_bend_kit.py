@@ -40,8 +40,9 @@ def test_kit_strip_spans_two_ribs_with_web_slots_and_fold(example_dir):
     # без лінійок біля ЗК: кінці сточуються під склейку — поперечних рисок немає
     ticks = [e for e in strip.engrave if len(e) == 2 and abs(e[0][1] - e[1][1]) < 1e-9]
     assert not ticks
-    assert kit.depth == project.settings.foam.skin_neutral_depth
-    assert 0.05 < kit.per_mm < 0.2
+    fs = project.settings.foam
+    assert kit.depth_lower == kit.depth_upper == fs.skin_neutral_depth
+    assert 0.05 < kit.per_mm_lower < 0.5 and 0.05 < kit.per_mm_upper < 0.5
 
 
 def test_kit_web_piece_matches_strip(example_dir):
@@ -71,22 +72,51 @@ def test_comb_writes_bend_kit(example_dir):
     assert "bend-frame-xps-4.5.dxf" in names and "bend-skin-xps-3.dxf" in names
 
 
-def test_calibration_updates_depth(example_dir):
-    project, wing = build(example_dir)
-    kit = make_bend_kit(project, wing)
+def _calibrated(example_dir, tests):
     (example_dir / "calibration.yaml").write_text(
-        yaml.safe_dump({"bend_tests": [{"delta": 3.0, "depth": 1.0}]}), encoding="utf-8"
+        yaml.safe_dump({"bend_tests": tests}), encoding="utf-8"
     )
     project = load_project(example_dir / "project.yaml")
     before = run_sizing(project, AirfoilLibrary.for_project(project))
-    new, rep = calibrate(project, before)
-    assert new.settings.foam.skin_neutral_depth == pytest.approx(1.0 + 3.0 * kit.per_mm)
-    adj = next(a for a in rep.adjustments if a.stage == "bend")
+    return calibrate(project, before)
+
+
+def test_calibration_without_fold_offset_moves_upper_depth_only(example_dir):
+    project, wing = build(example_dir)
+    kit = make_bend_kit(project, wing)
+    new, rep = _calibrated(example_dir, [{"delta": 3.0, "depth": 1.0}])
+    fs = new.settings.foam
+    assert fs.skin_neutral_depth_lower == pytest.approx(1.0)
+    assert fs.skin_neutral_depth_upper == pytest.approx(1.0 + 3.0 * kit.per_mm_upper)
+    (adj,) = [a for a in rep.adjustments if a.stage == "bend"]
     assert adj.before == pytest.approx(1.0) and adj.after > 1.0
-    # верх не доходить — глибину зменшуємо
-    (example_dir / "calibration.yaml").write_text(
-        yaml.safe_dump({"bend_tests": [{"delta": -2.0}]}), encoding="utf-8"
+    # верх не доходить — глибину верху зменшуємо
+    new, _ = _calibrated(example_dir, [{"delta": -2.0}])
+    assert new.settings.foam.skin_neutral_depth_upper < 1.0
+
+
+def test_calibration_fold_offset_moves_lower_depth(example_dir):
+    """Лінія згину лягла за носок на верх на 1 мм, а кінці розійшлись теж на 1 мм — уся
+    зайва довжина в нижній половині: низ глибшає, верх лишається."""
+    project, wing = build(example_dir)
+    kit = make_bend_kit(project, wing)
+    new, rep = _calibrated(
+        example_dir, [{"delta": 1.0, "fold_offset": 1.0, "depth_lower": 0.5, "depth_upper": 0.5}]
     )
-    project = load_project(example_dir / "project.yaml")
-    new, _ = calibrate(project, before)
-    assert new.settings.foam.skin_neutral_depth < 1.0
+    fs = new.settings.foam
+    assert fs.skin_neutral_depth_upper == pytest.approx(0.5)
+    assert fs.skin_neutral_depth_lower > 0.5
+    assert len([a for a in rep.adjustments if a.stage == "bend"]) == 2
+    # крок — за самою розгорткою: із новою глибиною низу половина коротшає на ~1 мм
+    from avia.parts2d.bend_kit import side_lengths
+
+    before = side_lengths(project, wing, kit.station, 0.5, 0.5)[0]
+    after = side_lengths(project, wing, kit.station, fs.skin_neutral_depth_lower, 0.5)[0]
+    assert before - after == pytest.approx(1.0, abs=0.1)
+
+
+def test_strip_label_shows_both_depths_only_when_they_differ():
+    from avia.parts2d.bend_kit import depth_label
+
+    assert depth_label(0.8, 0.8) == "D0.80"
+    assert depth_label(1.0, 0.35) == "D1.00/0.35"

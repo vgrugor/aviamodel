@@ -123,30 +123,28 @@ def _kpi(value: str, label: str) -> str:
 
 def _bend_note(project, wing) -> str:  # noqa: ANN001
     """Як розгортка враховує згин обшивки і як уточнити глибину за пробним згином."""
-    from ..geometry import StationKind
-    from ..parts2d.foam_ribs import tab_ranges
-    from ..parts2d.wrap_skin import bend_turn
+    from ..parts2d.bend_kit import side_per_mm, test_station
+    from ..parts2d.wrap_skin import neutral_depths
 
-    fs = project.settings.foam
     t = project.materials[project.spec.wing.materials.skin].thickness.measured
-    st = next(
-        (s for s in wing.stations if s.kind is StationKind.fill and tab_ranges(project, wing, s)),
-        wing.stations[0],
-    )
-    rs = tab_ranges(project, wing, st)
-    turn = bend_turn(st, 0.5 * (rs[0][0] + rs[0][1]) if rs else None)
-    per_mm = 1.0 / (t * turn)
+    d_lo, d_up = neutral_depths(project)
+    st = test_station(project, wing)
+    k_lo, k_up = side_per_mm(project, wing, st, d_lo, d_up) if st else (0.0, 0.0)
+    depth = f"{d_lo:g}" if d_lo == d_up else f"{d_lo:g} (низ) і {d_up:g} (верх)"
     return (
         f"<li>Розгортка враховує згин: лист зберігає довжину на глибині "
-        f"{fs.skin_neutral_depth:g} × {t:g} мм від зовнішньої поверхні "
-        "(<code>foam.skin_neutral_depth</code>). Перевірте до різання обшивки: пробний набір "
+        f"{depth} × {t:g} мм від зовнішньої поверхні — окремо від лінії згину для нижньої й "
+        "верхньої половини (<code>foam.skin_neutral_depth</code>, <code>_lower</code>, "
+        "<code>_upper</code>). Перевірте до різання обшивки: пробний набір "
         "згину — <code>avia comb</code> (кнопка гребінок в інтерфейсі) → "
         "<code>out/comb/bend-frame-*.dxf</code> (дві нервюри й шматок стінки) і "
         "<code>bend-skin-*.dxf</code> (смужка обшивки між ними). Зібрати як крило: стінку — у "
         "нижні пази смужки, нервюри — у прорізи стінки й нижні пази; скотч — як на обшивці; "
-        "загнути по носку; на скільки верхній кінець виходить "
-        "за нижній (не доходить — зі знаком мінус) — Δ у <code>calibration.yaml → bend_tests</code>: "
-        f"програма змінить глибину на Δ × {per_mm:.3f}.</li>"
+        "загнути по носку. Лінійкою: на скільки лінія згину лягла за носок на верхню поверхню "
+        "(<code>fold_offset</code>, на нижню — мінус) і на скільки верхній кінець виходить за "
+        "нижній (<code>delta</code>, не доходить — мінус) — у "
+        "<code>calibration.yaml → bend_tests</code>. 1 мм зміщує глибину низу на "
+        f"{k_lo:.3f}, верху — на {k_up:.3f}.</li>"
     )
 
 

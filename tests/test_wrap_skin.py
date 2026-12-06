@@ -273,6 +273,49 @@ def test_bend_moves_top_slots_toward_bottom(tmp_path):
     assert gaps[0] - gaps[1] == pytest.approx(3.0 * np.pi, rel=0.2)
 
 
+def test_lower_and_upper_depths_apply_from_the_fold(tmp_path):
+    """Окремі глибини низу й верху: від лінії згину нижня половина (пази, ЗК) — як при
+    глибині низу, верхня — як при глибині верху; лінія згину — на носку."""
+    import shutil
+
+    from shapely.geometry import LineString
+
+    src = Path(__file__).parent.parent / "examples" / "glider"
+
+    def measure(name, extra):
+        d = tmp_path / name
+        shutil.copytree(src, d)
+        p = make_foam_project(d)
+        data = yaml.safe_load(p.read_text(encoding="utf-8"))
+        data["wing"]["root_airfoil"] = "naca2412"
+        p.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+        with (d / "settings.yaml").open("a", encoding="utf-8") as f:
+            f.write("foam:\n" + "".join(f"  {k}: {v}\n" for k, v in extra.items()))
+        project = load_project(p)
+        wing = build_wing(project, AirfoilLibrary.for_project(project))
+        q = {x.id: x for x in build_sheeting_parts(project, wing)}["W1-SKIN-R"]
+        fold = LineString(q.engrave[0])
+        holes = [Polygon(h) for h in q.outline.interiors]
+        f0, f1 = np.asarray(fold.coords[0]), np.asarray(fold.coords[-1])
+        n = np.array([-(f1 - f0)[1], (f1 - f0)[0]]) / fold.length
+        side = [float(np.dot(np.asarray(h.centroid.coords[0]) - f0, n)) for h in holes]
+        ys = np.asarray(q.outline.exterior.coords) - f0
+        ends = (float((ys @ n).min()), float((ys @ n).max()))
+        return sorted(v for v in side if v < 0), sorted(v for v in side if v > 0), ends
+
+    lo1, up1, e1 = measure("d1", {"skin_neutral_depth": 1.0})
+    lo0, up0, e0 = measure("d0", {"skin_neutral_depth": 0.0})
+    lo, up, e = measure("split", {"skin_neutral_depth_lower": 1.0, "skin_neutral_depth_upper": 0.0})
+    # з якого боку від згину низ — визначаємо за даними: низ коротший
+    if abs(e1[0]) > abs(e1[1]):
+        lo1, up1, lo0, up0, lo, up = up1, lo1, up0, lo0, up, lo
+        e1, e0, e = e1[::-1], e0[::-1], e[::-1]
+    assert lo == pytest.approx(lo1, abs=0.05) and up == pytest.approx(up0, abs=0.05)
+    assert abs(e[0]) == pytest.approx(abs(e1[0]), abs=0.05)
+    assert abs(e[1]) == pytest.approx(abs(e0[1]), abs=0.05)
+    assert abs(up0[0]) - abs(up1[0]) > 1.0  # глибина справді змінює верх
+
+
 def test_default_depth_is_one(example_dir):
     project, _, _ = build(example_dir, depth=None)
     assert project.settings.foam.skin_neutral_depth == 1.0

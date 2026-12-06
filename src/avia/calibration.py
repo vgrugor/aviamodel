@@ -8,8 +8,9 @@
 - зважені вузли без обтяжки: частка клею = факт / маса дерева − 1;
 - готова модель: різниця маси після уточнення густин і клею віддається обтяжці;
 - ЦТ моделі — лише порівняння;
-- пробний згин обшивки: ``foam.skin_neutral_depth`` += Δ / (товщина × кут від нижнього
-  виступу до ЗК верху);
+- пробний згин обшивки: глибини низу й верху (``foam.skin_neutral_depth_lower`` /
+  ``_upper``) — низ за зсувом лінії згину від носка, верх за рештою розбіжності кінців;
+  крок на 1 мм — чисельна похідна розгортки (``bend_kit.side_per_mm``);
 - ЦТ після польотів: поправка NP (``aero.np_bias``) на різницю з прогнозом. Припущення:
   модель підігнано до тієї самої поведінки, що й цільовий статичний запас.
 
@@ -235,37 +236,74 @@ def calibrate(project: Project, before: SizingResult) -> tuple[Project, Calibrat
             }
         )
 
-    # ---- пробний згин обшивки → глибина, на якій лист зберігає довжину
+    # ---- пробний згин обшивки → глибини (низ, верх), на яких лист зберігає довжину
     if cal.bend_tests and project.spec.wing.construction.value == "foam_wrap":
         from .airfoil import AirfoilLibrary
         from .geometry import build_wing
-        from .parts2d.bend_kit import per_mm, test_station
+        from .parts2d.bend_kit import side_per_mm, test_station
+        from .parts2d.wrap_skin import neutral_depths
 
         wing = build_wing(project, AirfoilLibrary.for_project(project))
         st = test_station(project, wing)
         if st is None:
             notes.append("пробний згин: немає проміжної нервюри з виступами — пропущено")
         else:
-            k = per_mm(project, wing, st)
-            old = settings.foam.skin_neutral_depth
-            found = [
-                (bt.depth if bt.depth is not None else old) + bt.delta * k for bt in cal.bend_tests
-            ]
-            new = min(2.0, max(0.0, sum(found) / len(found)))
+            old_lo, old_up = neutral_depths(project)
+            found_lo, found_up = [], []
+            for bt in cal.bend_tests:
+                cut_lo = next(v for v in (bt.depth_lower, bt.depth, old_lo) if v is not None)
+                cut_up = next(v for v in (bt.depth_upper, bt.depth, old_up) if v is not None)
+                k_lo, k_up = side_per_mm(project, wing, st, cut_lo, cut_up)
+                # зайва довжина: низ (виступ → згин) — лінія згину за носком на верху; верх
+                # (згин → ЗК) — решта розбіжності кінців: Δ = зайве низу + зайве верху
+                e_lo = bt.fold_offset or 0.0
+                e_up = bt.delta - e_lo
+                found_lo.append(cut_lo + e_lo * k_lo)
+                found_up.append(cut_up + e_up * k_up)
+            new_lo = min(2.0, max(0.0, sum(found_lo) / len(found_lo)))
+            new_up = min(2.0, max(0.0, sum(found_up) / len(found_up)))
+            n = len(cal.bend_tests)
             comps.append(
                 Comparison(
                     "розбіжність кінців обшивки після згину",
                     0.0,
-                    sum(bt.delta for bt in cal.bend_tests) / len(cal.bend_tests),
+                    sum(bt.delta for bt in cal.bend_tests) / n,
                     "мм",
                     "bend",
                 )
             )
+            offsets = [bt.fold_offset for bt in cal.bend_tests if bt.fold_offset is not None]
+            if offsets:
+                comps.append(
+                    Comparison(
+                        "лінія згину від носка (за носок на верх +)",
+                        0.0,
+                        sum(offsets) / len(offsets),
+                        "мм",
+                        "bend",
+                    )
+                )
+                adj.append(
+                    Adjustment(
+                        "глибина згину низу обшивки, товщин", old_lo, new_lo, "пробний згин", "bend"
+                    )
+                )
+            else:
+                new_lo = old_lo  # без виміру лінії згину нижню половину не чіпаємо
             adj.append(
-                Adjustment("глибина згину обшивки, товщин", old, new, "пробний згин", "bend")
+                Adjustment(
+                    "глибина згину верху обшивки, товщин", old_up, new_up, "пробний згин", "bend"
+                )
             )
             settings = settings.model_copy(
-                update={"foam": settings.foam.model_copy(update={"skin_neutral_depth": new})}
+                update={
+                    "foam": settings.foam.model_copy(
+                        update={
+                            "skin_neutral_depth_lower": new_lo,
+                            "skin_neutral_depth_upper": new_up,
+                        }
+                    )
+                }
             )
 
     # ---- тест балки → міцність піни на стиск

@@ -83,12 +83,26 @@ def wrap_curve_2d(st: RibStation, n_side: int = N_SIDE, te_trim: float = 0.0) ->
     return np.vstack([lo, up[1:]])
 
 
-def neutral_edge(edge: np.ndarray, section: np.ndarray, depth: float, fold: int) -> np.ndarray:
+def neutral_depths(project: Project) -> tuple[float, float]:
+    """(низ, верх): глибина, на якій лист зберігає довжину, у товщинах обшивки."""
+    fs = project.settings.foam
+    lo, up = fs.skin_neutral_depth_lower, fs.skin_neutral_depth_upper
+    return (
+        fs.skin_neutral_depth if lo is None else lo,
+        fs.skin_neutral_depth if up is None else up,
+    )
+
+
+def neutral_edge(
+    edge: np.ndarray, section: np.ndarray, depth: float | tuple[float, float], fold: int
+) -> np.ndarray:
     """Край розгортки, укорочений на згин: відрізки краю ``edge`` (2D, ті самі індекси, що
-    в ``section`` — контурі станції ``wrap_curve_2d``) коротшають на depth × кут повороту
+    в ``section`` — контурі станції ``wrap_curve_2d``) коротшають на глибина × кут повороту
     контуру; точка згину ``fold`` лишається на місці, решта підсуваються до неї вздовж
-    старого краю."""
-    if depth <= 0:
+    старого краю. ``depth`` — мм, або (низ, верх): відрізки до точки згину (нижня половина)
+    — з першою, після — з другою; поворот у самій точці згину — навпіл."""
+    lo, up = depth if isinstance(depth, tuple) else (depth, depth)
+    if lo <= 0 and up <= 0:
         return edge
     seg = np.linalg.norm(np.diff(edge, axis=0), axis=1)
     s_old = np.concatenate([[0.0], np.cumsum(seg)])
@@ -100,7 +114,8 @@ def neutral_edge(edge: np.ndarray, section: np.ndarray, depth: float, fold: int)
     seg_turn = np.zeros_like(seg)
     seg_turn[:-1] += 0.5 * turn
     seg_turn[1:] += 0.5 * turn
-    new = np.maximum(seg + depth * seg_turn, 0.02 * seg)
+    dep = np.where(np.arange(len(seg)) < fold, lo, up)
+    new = np.maximum(seg + dep * seg_turn, 0.02 * seg)
     s_new = np.concatenate([[0.0], np.cumsum(new)])
     s_new = s_new - s_new[fold] + s_old[fold]  # лінія згину — на місці
     return np.column_stack([np.interp(s_new, s_old, edge[:, k]) for k in range(2)])
@@ -396,8 +411,11 @@ def build_wrap_skin_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
             a2[:, 1] *= -1
             b2[:, 1] *= -1
 
-        # згин: лист зберігає довжину на глибині skin_neutral_depth × товщина
-        depth = project.settings.foam.skin_neutral_depth * skin.thickness.measured
+        # згин: лист зберігає довжину на глибині skin_neutral_depth × товщина (окремо для
+        # нижньої й верхньої половини — від лінії згину)
+        t_skin = skin.thickness.measured
+        d_lo, d_up = neutral_depths(project)
+        depth = (d_lo * t_skin, d_up * t_skin)
         le_i = N_SIDE - 1
         a2 = neutral_edge(a2, wrap_curve_2d(sts[0]), depth, le_i)
         b2 = neutral_edge(b2, wrap_curve_2d(sts[-1]), depth, le_i)
