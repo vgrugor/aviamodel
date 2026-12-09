@@ -1,14 +1,16 @@
-"""Пробний набір згину обшивки (skin-unfold): дві нервюри, шматок стінки лонжерона й смужка
-обшивки.
+"""Пробний набір згину обшивки (skin-unfold): дві нервюри, шматок стінки лонжерона й
+смужка обшивки.
 
-Перевірка розгортки до різання всієї обшивки: смужка — шматок розгортки першої панелі між
-двома сусідніми проміжними нервюрами з виступами (з запасом ``STRIP_MARGIN`` за кожною), з
-їхніми пазами, пазами під виступи стінки між ними, лінією згину й лініями скосу — як у
-справжній обшивці, з поточними глибинами згину низу й верху (``foam.skin_neutral_depth``,
-``_lower``, ``_upper``). Широка смужка гнеться, як лист
-обшивки (пластина), а не як вузька балка — вузька смужка з тим самим скотчем показала
-інакше, ніж повна обшивка. Шматок стінки — той самий відрізок стінки W1-WEB-R з прорізами
-«у замок» під обидві нервюри й виступами.
+Перевірка розгортки до різання всієї обшивки: смужка — шматок розгортки першої панелі
+завширшки ``foam.bend_strip_width`` уздовж розмаху біля першої проміжної нервюри з
+виступами, з лінією згину й лініями скосу — як у справжній обшивці, з поточними глибинами
+згину низу й верху (``foam.skin_neutral_depth``, ``_lower``, ``_upper``). Нервюр дві — копії
+тієї нервюри (…a, …b) на ``foam.bend_rib_inset`` від країв смужки, з пазами під них (копії
+її пазів, зсунуті вздовж розмаху); пази під виступи стінки — якщо потрапили в смужку.
+Смужка вужча за крок нервюр — щоб не витрачати матеріал, — але спирається на нервюри з
+обох боків і гнеться, як лист обшивки (пластина), а не як вузька балка: вузька смужка
+(26 мм) показала інакше, ніж повна обшивка. Шматок стінки — відрізок стінки W1-WEB-R тієї
+самої ширини з прорізами «у замок» під обидві нервюри.
 
 Збирання — як у крилі: стінку — у нижні пази смужки, нервюри — у прорізи стінки й нижні
 пази смужки, загнути по носку (скотч — як на обшивці). Верхні пази мають сісти на верхні
@@ -21,8 +23,7 @@
 ``fold_offset`` — на скільки лінія згину лягла за найпередню точку носка на верх (на низ —
 мінус): уточнює глибину нижньої половини; ``delta`` — на скільки верхній кінець виходить за
 нижній біля ЗК (не доходить — мінус): разом з першим — глибину верхньої. Обидва — у
-``calibration.yaml → bend_tests``. Якщо сусідньої
-нервюри з виступами немає — набір з однією нервюрою.
+``calibration.yaml → bend_tests``.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+from shapely import affinity
 from shapely.geometry import LineString, Polygon, box
 from shapely.ops import unary_union
 
@@ -40,17 +42,17 @@ from .font import text_strokes, text_width
 from .label import fit_label
 from .part import Part2D
 
-STRIP_MARGIN = 12.0
-"""Смужка й шматок стінки виходять за крайні нервюри на стільки вздовж розмаху, мм."""
 MARK_H = 2.5
 
 
 @dataclass(frozen=True)
 class BendKit:
     ribs: tuple[Part2D, ...]
-    """Нервюри набору (дві сусідні; одна — якщо сусідньої з виступами немає)."""
+    """Дві копії нервюри ``station`` (…a, …b) — на ``foam.bend_rib_inset`` від країв
+    смужки."""
     web: Part2D | None
-    """Шматок стінки лонжерона між нервюрами (None — стінки немає)."""
+    """Шматок стінки лонжерона завширшки зі смужку, з прорізами під обидві нервюри (None —
+    стінки немає)."""
     strip: Part2D
     stations: tuple[RibStation, ...]
     depth_lower: float
@@ -106,19 +108,6 @@ def test_station(project: Project, wing: WingGeometry) -> RibStation | None:
     return next((st for st in panel_stations(wing, 0)[1:-1] if _usable(project, wing, st)), None)
 
 
-def test_stations(project: Project, wing: WingGeometry) -> tuple[RibStation, ...]:
-    """``test_station`` і наступна за нею нервюра, якщо вона теж придатна."""
-    from .wrap_skin import panel_stations
-
-    st = test_station(project, wing)
-    if st is None:
-        return ()
-    sts = panel_stations(wing, 0)
-    k = sts.index(st)
-    nxt = sts[k + 1] if k + 1 < len(sts) - 1 else None
-    return (st, nxt) if nxt is not None and _usable(project, wing, nxt) else (st,)
-
-
 def side_lengths(
     project: Project, wing: WingGeometry, st: RibStation, d_lo: float, d_up: float
 ) -> tuple[float, float]:
@@ -154,19 +143,40 @@ def side_per_mm(
     return rate(0, d_lo), rate(1, d_up)
 
 
-def _web_piece(project: Project, wing: WingGeometry, y0: float, y1: float) -> Part2D | None:
-    """Відрізок стінки W1-WEB-R між Y = y0…y1 (система деталі стінки — Y, Z моделі)."""
+def _web_piece(
+    project: Project, wing: WingGeometry, y: float, half: float, offset: float
+) -> Part2D | None:
+    """Відрізок стінки W1-WEB-R між Y = y ± half (система деталі стінки — Y, Z моделі), з
+    прорізами «у замок» не на станції ``y``, а на y ± offset — під дві копії її нервюри.
+    Виступи стінки, що потрапили у відрізок, лишаються."""
     from .spar_web import build_spar_web_parts
 
     pieces = [q.outline for q in build_spar_web_parts(project, wing) if q.id.startswith("W1-WEB-R")]
     if not pieces:
         return None
-    cut = unary_union(pieces).intersection(box(y0, -1e5, y1, 1e5))
-    if cut.is_empty:
+    web = unary_union(pieces)
+
+    def part(a: float, b: float) -> Polygon | None:
+        cut = web.intersection(box(a, -1e5, b, 1e5))
+        if cut.is_empty:
+            return None
+        g = max(getattr(cut, "geoms", [cut]), key=lambda g: g.area)
+        return g if isinstance(g, Polygon) else None
+
+    poly = part(y - half, y + half)
+    near = part(y - 8.0, y + 8.0)  # проріз станції y і стінка по боках
+    if poly is None or near is None:
         return None
-    poly = max(getattr(cut, "geoms", [cut]), key=lambda g: g.area)
-    if not isinstance(poly, Polygon):
-        return None
+    # проріз — те, чого бракує відрізку до опуклої оболонки (верх і низ стінки між сусідніми
+    # станціями — прямі)
+    gap = near.convex_hull.difference(near)
+    slot = unary_union([g for g in getattr(gap, "geoms", [gap]) if g.area > 1.0])
+    if not slot.is_empty:
+        poly = poly.union(slot).difference(
+            unary_union([affinity.translate(slot, d) for d in (-offset, offset)])
+        )
+        if not isinstance(poly, Polygon):
+            poly = max(poly.geoms, key=lambda g: g.area)
     m = project.materials[project.spec.wing.materials.spar_web]
     label = fit_label("BEND-WEB", poly, MARK_H, prefer="center")
     return Part2D("BEND-WEB", m.id, poly, tuple(label), None, (), 1)
@@ -176,11 +186,11 @@ def make_bend_kit(project: Project, wing: WingGeometry) -> BendKit | None:
     from .foam_ribs import build_foam_rib_parts, tab_ranges
     from .wrap_skin import build_wrap_skin_parts, neutral_depths, panel_stations
 
-    sts = test_stations(project, wing)
-    if not sts:
+    st0 = test_station(project, wing)
+    if st0 is None:
         return None
-    ids = [st.id for st in sts]
-    ribs = {r.id: r for r in build_foam_rib_parts(project, wing) if r.id in ids}
+    fs = project.settings.foam
+    rib = next(r for r in build_foam_rib_parts(project, wing) if r.id == st0.id)
     skin = next(q for q in build_wrap_skin_parts(project, wing) if q.id == "W1-SKIN-R")
     # пази нервюр у розгортці — витягнуті вздовж контуру (Y); групи за X — по нервюрі, у
     # порядку проміжних станцій з виступами
@@ -196,13 +206,21 @@ def make_bend_kit(project: Project, wing: WingGeometry) -> BendKit | None:
         else:
             groups.append([h])
     tabbed = [s.id for s in panel_stations(wing, 0)[1:-1] if tab_ranges(project, wing, s)]
-    mine = [groups[tabbed.index(i)] for i in ids]
-    xs = [float(np.mean([h.centroid.x for h in g])) for g in mine]
-    x0, x1 = min(xs) - STRIP_MARGIN, max(xs) + STRIP_MARGIN
-    xc = 0.5 * (x0 + x1)
+    mine = groups[tabbed.index(st0.id)]
+    xc = float(np.mean([h.centroid.x for h in mine]))
+    half = 0.5 * fs.bend_strip_width
+    # дві копії нервюри st0 — на bend_rib_inset від країв смужки; пази — копії її пазів,
+    # зсунуті вздовж розмаху (за ±offset звуження хорди змінює їх на соті міліметра)
+    offset = half - fs.bend_rib_inset
+    x0, x1 = xc - half, xc + half
     _, miny, _, maxy = skin.outline.bounds
     band = box(x0, miny - 1, x1, maxy + 1)
-    strip = skin.outline.intersection(band)
+    strip = Polygon(skin.outline.exterior).intersection(band)
+    if not isinstance(strip, Polygon):
+        strip = max(strip.geoms, key=lambda g: g.area)
+    others = [h for h in holes if all(h is not g for g in rib_holes)]  # пази стінки
+    cuts = [affinity.translate(h, d) for h in mine for d in (-offset, offset)] + others
+    strip = strip.difference(unary_union(cuts))
     if not isinstance(strip, Polygon):
         strip = max(strip.geoms, key=lambda g: g.area)
     lines = []
@@ -215,27 +233,24 @@ def make_bend_kit(project: Project, wing: WingGeometry) -> BendKit | None:
     col = strip.intersection(LineString([(xc, miny - 10), (xc, maxy + 10)]))
     _, sy0, _, sy1 = col.bounds
     d_lo, d_up = neutral_depths(project)
-    k_lo, k_up = side_per_mm(project, wing, sts[0], d_lo, d_up)
-    allow = project.settings.foam.skin_te_allowance_upper
+    k_lo, k_up = side_per_mm(project, wing, st0, d_lo, d_up)
+    allow = fs.skin_te_allowance_upper
     tag = f" +{allow:g}" if allow > 0 else ""
-    text = engrave_safe(f"{sts[0].id} {depth_label(d_lo, d_up)}{tag}")
+    text = engrave_safe(f"{st0.id} {depth_label(d_lo, d_up)}{tag}")
     tw = text_width(text, MARK_H)
-    # підпис уздовж смужки між нижнім пазом першої нервюри й лінією згину, збоку від неї
-    # (посередині між нервюрами — паз стінки); поворот на 90° проти год.
-    lo_slot = min(h.bounds[3] for h in mine[0])
+    # підпис уздовж смужки між нижніми пазами й лінією згину, посередині між нервюрами;
+    # поворот на 90° проти год.
+    lo_slot = min(h.bounds[3] for h in mine)
     fold_y = 0.5 * (sy0 + sy1)
     y0 = 0.5 * (lo_slot + fold_y) - tw / 2
-    xt = 0.5 * (xs[0] + xc) if len(xs) > 1 else xs[0] + STRIP_MARGIN / 2
     lines += [
-        np.column_stack([xt + MARK_H / 2 - g[:, 1], y0 + g[:, 0]])
+        np.column_stack([xc + MARK_H / 2 - g[:, 1], y0 + g[:, 0]])
         for g in text_strokes(text, MARK_H)
     ]
-    sid = f"BEND-{sts[0].id}"
-    strip_part = Part2D(sid, skin.material, strip, tuple(lines), skin.grain_deg, (), 1)
+    strip_part = Part2D(f"BEND-{st0.id}", skin.material, strip, tuple(lines), skin.grain_deg, (), 1)
     rib_parts = tuple(
-        Part2D(r.id, r.material, r.outline, r.engrave, r.grain_deg, (), 1)
-        for r in (ribs[i] for i in ids)
+        Part2D(f"{rib.id}{s}", rib.material, rib.outline, rib.engrave, rib.grain_deg, (), 1)
+        for s in "ab"
     )
-    ys = [st.y for st in sts]
-    web = _web_piece(project, wing, min(ys) - STRIP_MARGIN, max(ys) + STRIP_MARGIN)
-    return BendKit(rib_parts, web, strip_part, sts, d_lo, d_up, k_lo, k_up, allow)
+    web = _web_piece(project, wing, st0.y, half, offset)
+    return BendKit(rib_parts, web, strip_part, (st0,), d_lo, d_up, k_lo, k_up, allow)

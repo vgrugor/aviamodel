@@ -273,6 +273,18 @@
           "default": null,
           "description": "Глибина для верхньої половини (від лінії згину до верхньої ЗК); не задано —\nskin_neutral_depth."
         },
+        "bend_strip_width": {
+          "default": 50,
+          "description": "Ширина смужки пробного згину (і шматка стінки) уздовж розмаху, мм; дві нервюри — на\nbend_rib_inset від країв.",
+          "minimum": 20,
+          "type": "number"
+        },
+        "bend_rib_inset": {
+          "default": 10,
+          "description": "Нервюри смужки пробного згину (дві) — на стільки від її країв до осі нервюри, мм.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
         "skin_te_allowance_upper": {
           "default": 0,
           "description": "Запас довжини верхньої половини розгортки за ЗК, мм: верх свідомо задовгий і\nпідрізається під час сточування скосу (з upper_tabs: false — замість точного\nвлучання в довжину).",

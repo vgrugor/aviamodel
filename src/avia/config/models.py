@@ -161,6 +161,11 @@ class FoamSettings(Strict):
     skin_neutral_depth_upper: Annotated[float, Field(ge=0, le=2)] | None = None
     """Глибина для верхньої половини (від лінії згину до верхньої ЗК); не задано —
     ``skin_neutral_depth``."""
+    bend_strip_width: Annotated[float, Field(ge=20)] = 50.0
+    """Ширина смужки пробного згину (і шматка стінки) уздовж розмаху, мм; дві нервюри — на
+    ``bend_rib_inset`` від країв."""
+    bend_rib_inset: Annotated[float, Field(gt=0)] = 10.0
+    """Нервюри смужки пробного згину (дві) — на стільки від її країв до осі нервюри, мм."""
     skin_te_allowance_upper: Annotated[float, Field(ge=0)] = 0.0
     """Запас довжини верхньої половини розгортки за ЗК, мм: верх свідомо задовгий і
     підрізається під час сточування скосу (з ``upper_tabs: false`` — замість точного

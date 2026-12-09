@@ -488,7 +488,8 @@ def _bend_kit(project, out_dir: Path) -> int:  # noqa: ANN001
             SheetLayout(w, h, tuple(placed), m.laser.kerf), out_dir / f"{name}-{m.id}.dxf"
         )
         print(f"пробний згин ({', '.join(q.id for q in parts)}): {path}")
-    ribs = " і ".join(st.id for st in kit.stations)
+    ribs = " і ".join(r.id for r in kit.ribs)
+    word = "нервюри" if len(kit.ribs) > 1 else "нервюру"
     upper = (
         "верхні пази — на верхні виступи"
         if s.foam.upper_tabs
@@ -501,7 +502,7 @@ def _bend_kit(project, out_dir: Path) -> int:  # noqa: ANN001
         else ""
     )
     print(
-        "Пробний згин: стінку — у нижні пази смужки, нервюри "
+        f"Пробний згин: стінку — на нижню половину смужки (у паз, якщо є), {word} "
         f"{ribs} — у прорізи стінки й нижні пази, скотч як на обшивці, загнути по "
         f"носку; {upper}. Лінійкою: на скільки лінія згину лягла за носок на верх "
         "(fold_offset, на низ — мінус) і на скільки верхній кінець виходить за нижній біля "
