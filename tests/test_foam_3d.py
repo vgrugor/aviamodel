@@ -225,3 +225,24 @@ def test_break_ribs_set_back_from_joint_plane(foam):
     prof = Polygon(brk.airfoil.loop() * brk.chord).buffer(0)
     both = unary_union([r.outline for r in asm.ribs if r.id[:5] == brk.id])
     assert both.bounds[3] - both.bounds[1] <= prof.bounds[3] - prof.bounds[1] + 0.01
+
+
+def test_skin_keeps_thickness_at_the_nose(foam):
+    """У носку радіус менший за товщину листа: внутрішня поверхня — найближча точка контуру,
+    зменшеного на товщину (як тіло нервюри), а не нормаль, обмежена половиною профілю, —
+    обшивка там не сходить нанівець."""
+    from shapely.geometry import Point, Polygon
+
+    from avia.model3d.bodies import _wrap_inner
+    from avia.parts2d.wrap_skin import N_SIDE, panel_stations, wrap_curve_2d
+
+    project, asm, _ = foam
+    t = project.materials["xps-3"].thickness.measured
+    st = panel_stations(asm.wing, 0)[1]
+    uw = wrap_curve_2d(st, te_trim=0.5)
+    inner = _wrap_inner(st, uw, t)
+    ring = Polygon(uw).exterior
+    le = N_SIDE - 1
+    for k in range(le - 30, le + 31):
+        assert ring.distance(Point(inner[k])) == pytest.approx(t, abs=0.05), k
+    assert inner[le][0] == pytest.approx(t, rel=0.3)  # кут внутрішньої поверхні за носком

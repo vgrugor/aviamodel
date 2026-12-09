@@ -15,7 +15,7 @@ from dataclasses import dataclass
 import numpy as np
 import trimesh
 from numpy.typing import NDArray
-from shapely.geometry import box
+from shapely.geometry import Point, Polygon, box
 
 from ..config.models import RodMaterial, SheetMaterial, StripMaterial, WingConstruction
 from ..geometry import StationKind, StripRole
@@ -459,7 +459,12 @@ def _cell_mesh(outer: list[Array], inner: list[Array]) -> trimesh.Trimesh:
 
 def _wrap_inner(st, uw: Array, t: float) -> Array:  # noqa: ANN001 — RibStation
     """Внутрішня поверхня обгортальної обшивки: на t всередину по нормалі, але не далі за
-    середину профілю (біля ЗК обшивки сходяться — і в моделі торкаються, а не перетинаються)."""
+    середину профілю (біля ЗК обшивки сходяться — і в моделі торкаються, а не перетинаються).
+
+    Перед найтовщим місцем профілю — найближча точка контуру, зменшеного на t (як тіло
+    нервюри): там, де радіус кривини більший за t, це та сама точка, що й по нормалі, а в
+    носку (радіус менший за товщину листа) нормалі перехрещуються — внутрішня поверхня
+    сходиться в кут, і обшивка лишається товщиною t, а не сходить нанівець."""
     d = np.gradient(uw, axis=0)
     d /= np.linalg.norm(d, axis=1)[:, None]
     n_out = np.column_stack([-d[:, 1], d[:, 0]])  # обхід ЗК низ → носок → ЗК верх — за годинниковою
@@ -472,7 +477,15 @@ def _wrap_inner(st, uw: Array, t: float) -> Array:  # noqa: ANN001 — RibStatio
     )
     # мінімум 0.05 мм: тіло нульової товщини біля ЗК — некоректна сітка для булевих операцій
     depth = np.minimum(t, np.maximum(half - 0.01, 0.05))
-    return uw - n_out * depth[:, None]
+    out = uw - n_out * depth[:, None]
+    shrunk = Polygon(uw).buffer(0).buffer(-t)
+    if isinstance(shrunk, Polygon) and not shrunk.is_empty:
+        ring = shrunk.exterior
+        x_thick = float(uw[int(np.argmax(half)), 0])
+        for i in np.flatnonzero(uw[:, 0] < x_thick):
+            q = ring.interpolate(ring.project(Point(uw[i])))
+            out[i] = (q.x, q.y)
+    return out
 
 
 def _tab_slot_boxes(asm: Assembly, sts: list) -> list[trimesh.Trimesh]:
