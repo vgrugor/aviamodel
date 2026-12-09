@@ -160,6 +160,11 @@ def tab_ranges(project: Project, wing: WingGeometry, st: RibStation) -> list[tup
     return [(us + fs.rib_tab_offset - half, us + fs.rib_tab_offset + half)]
 
 
+def tab_sides(project: Project) -> tuple[bool, ...]:
+    """Боки з виступами (``lower``): низ завжди, верх — якщо ``foam.upper_tabs``."""
+    return (True, False) if project.settings.foam.upper_tabs else (True,)
+
+
 def side_range(project: Project, r: tuple[float, float], lower: bool) -> tuple[float, float]:
     """Ділянка виступу ``r`` (з ``tab_ranges`` — верхній) для верху чи низу: нижній коротший
     на ``foam.rib_tab_lower_shorter`` з тим самим центром — низ нервюри не сплутати з
@@ -191,17 +196,15 @@ def rib_tabs(
     project: Project, wing: WingGeometry, st: RibStation, r: tuple[float, float]
 ) -> BaseGeometry:
     """Смуги профілю на ділянці виступу ``r``: разом із тілом нервюри дають виступи зверху
-    (``r``) і знизу (коротший, ``side_range``) до зовнішньої поверхні (фізичні координати
-    площини нервюри)."""
+    (``r``; без них, якщо ``foam.upper_tabs`` вимкнено) і знизу (коротший, ``side_range``)
+    до зовнішньої поверхні (фізичні координати площини нервюри)."""
     outer = _outer(st)
     mid = tab_mid(st, r)
     lo = side_range(project, r, lower=True)
-    return unary_union(
-        [
-            outer.intersection(box(r[0], mid, r[1], BIG)),
-            outer.intersection(box(lo[0], -BIG, lo[1], mid)),
-        ]
-    )
+    strips = [outer.intersection(box(lo[0], -BIG, lo[1], mid))]
+    if project.settings.foam.upper_tabs:
+        strips.append(outer.intersection(box(r[0], mid, r[1], BIG)))
+    return unary_union(strips)
 
 
 def key_thickness(project: Project, wing: WingGeometry, st: RibStation) -> float:

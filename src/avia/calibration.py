@@ -9,7 +9,8 @@
 - готова модель: різниця маси після уточнення густин і клею віддається обтяжці;
 - ЦТ моделі — лише порівняння;
 - пробний згин обшивки: глибини низу й верху (``foam.skin_neutral_depth_lower`` /
-  ``_upper``) — низ за зсувом лінії згину від носка, верх за рештою розбіжності кінців;
+  ``_upper``) — низ за зсувом лінії згину від носка, верх за рештою розбіжності кінців
+  (без запасу верху за ЗК, ``foam.skin_te_allowance_upper``);
   крок на 1 мм — чисельна похідна розгортки (``bend_kit.side_per_mm``);
 - ЦТ після польотів: поправка NP (``aero.np_bias``) на різницю з прогнозом. Припущення:
   модель підігнано до тієї самої поведінки, що й цільовий статичний запас.
@@ -249,15 +250,21 @@ def calibrate(project: Project, before: SizingResult) -> tuple[Project, Calibrat
             notes.append("пробний згин: немає проміжної нервюри з виступами — пропущено")
         else:
             old_lo, old_up = neutral_depths(project)
+            allow_now = project.settings.foam.skin_te_allowance_upper
+            allows = [
+                allow_now if bt.te_allowance_upper is None else bt.te_allowance_upper
+                for bt in cal.bend_tests
+            ]
             found_lo, found_up = [], []
-            for bt in cal.bend_tests:
+            for bt, allow in zip(cal.bend_tests, allows, strict=True):
                 cut_lo = next(v for v in (bt.depth_lower, bt.depth, old_lo) if v is not None)
                 cut_up = next(v for v in (bt.depth_upper, bt.depth, old_up) if v is not None)
                 k_lo, k_up = side_per_mm(project, wing, st, cut_lo, cut_up)
                 # зайва довжина: низ (виступ → згин) — лінія згину за носком на верху; верх
-                # (згин → ЗК) — решта розбіжності кінців: Δ = зайве низу + зайве верху
+                # (згин → ЗК) — решта розбіжності кінців: Δ = зайве низу + зайве верху +
+                # запас верху за ЗК (його вирізано свідомо)
                 e_lo = bt.fold_offset or 0.0
-                e_up = bt.delta - e_lo
+                e_up = bt.delta - allow - e_lo
                 found_lo.append(cut_lo + e_lo * k_lo)
                 found_up.append(cut_up + e_up * k_up)
             new_lo = min(2.0, max(0.0, sum(found_lo) / len(found_lo)))
@@ -266,7 +273,7 @@ def calibrate(project: Project, before: SizingResult) -> tuple[Project, Calibrat
             comps.append(
                 Comparison(
                     "розбіжність кінців обшивки після згину",
-                    0.0,
+                    sum(allows) / n,
                     sum(bt.delta for bt in cal.bend_tests) / n,
                     "мм",
                     "bend",

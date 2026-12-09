@@ -489,13 +489,25 @@ def _bend_kit(project, out_dir: Path) -> int:  # noqa: ANN001
         )
         print(f"пробний згин ({', '.join(q.id for q in parts)}): {path}")
     ribs = " і ".join(st.id for st in kit.stations)
+    upper = (
+        "верхні пази — на верхні виступи"
+        if s.foam.upper_tabs
+        else "верх притисніть до нервюр (верхніх виступів немає)"
+    )
+    allow = (
+        f" (запас верху — {kit.te_allowance:g} мм: точна розгортка дає delta = "
+        f"{kit.te_allowance:g})"
+        if kit.te_allowance > 0
+        else ""
+    )
     print(
         "Пробний згин: стінку — у нижні пази смужки, нервюри "
         f"{ribs} — у прорізи стінки й нижні пази, скотч як на обшивці, загнути по "
-        "носку. Лінійкою: на скільки лінія згину лягла за носок на верх (fold_offset, на "
-        "низ — мінус) і на скільки верхній кінець виходить за нижній біля ЗК (delta, не "
-        "доходить — мінус) — у calibration.yaml → bend_tests: delta: Δ, fold_offset: F, "
-        f"depth_lower: {kit.depth_lower:g}, depth_upper: {kit.depth_upper:g}. "
+        f"носку; {upper}. Лінійкою: на скільки лінія згину лягла за носок на верх "
+        "(fold_offset, на низ — мінус) і на скільки верхній кінець виходить за нижній біля "
+        f"ЗК (delta, не доходить — мінус){allow} — у calibration.yaml → bend_tests: "
+        f"delta: Δ, fold_offset: F, depth_lower: {kit.depth_lower:g}, "
+        f"depth_upper: {kit.depth_upper:g}, te_allowance_upper: {kit.te_allowance:g}. "
         f"1 мм ≈ {kit.per_mm_lower:.3f} глибини низу, {kit.per_mm_upper:.3f} — верху."
     )
     return 0

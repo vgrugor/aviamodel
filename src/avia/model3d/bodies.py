@@ -478,7 +478,7 @@ def _wrap_inner(st, uw: Array, t: float) -> Array:  # noqa: ANN001 — RibStatio
 def _tab_slot_boxes(asm: Assembly, sts: list) -> list[trimesh.Trimesh]:
     """Бруски пазів під виступи проміжних нервюр панелі й відкритих вирізів під виступи
     торцевих нервюр стику (система крила)."""
-    from ..parts2d.foam_ribs import side_range, tab_mid, tab_ranges
+    from ..parts2d.foam_ribs import side_range, tab_mid, tab_ranges, tab_sides
 
     project, wing = asm.project, asm.wing
     wm = project.spec.wing.materials
@@ -490,7 +490,8 @@ def _tab_slot_boxes(asm: Assembly, sts: list) -> list[trimesh.Trimesh]:
     def halves(st, r, origin, e_n, e3, depth_ext, shift):  # noqa: ANN001, ANN202
         """Верхній (``r``) і нижній (коротший) бруски по обидва боки середини профілю."""
         mid, h = tab_mid(st, r), st.chord
-        for lower, dv in ((False, 0.5 * h), (True, -0.5 * h)):
+        for lower in tab_sides(project):
+            dv = -0.5 * h if lower else 0.5 * h
             q = side_range(project, r, lower)
             tf = np.eye(4)
             tf[:3, 0], tf[:3, 1], tf[:3, 2] = _E_X, e_n, e3
@@ -520,6 +521,7 @@ def _tab_slot_boxes(asm: Assembly, sts: list) -> list[trimesh.Trimesh]:
 
 def _web_slot_boxes(asm: Assembly, panel: int) -> list[trimesh.Trimesh]:
     """Бруски пазів під виступи стінки лонжерона на панелі (права половина)."""
+    from ..parts2d.foam_ribs import tab_sides
     from ..parts2d.spar_web import surface_w, tab_span, web_point, web_tabs
 
     project, wing = asm.project, asm.wing
@@ -535,7 +537,8 @@ def _web_slot_boxes(asm: Assembly, panel: int) -> list[trimesh.Trimesh]:
             continue
         mid = 0.5 * sum(surface_w(wing, panel, 0.5 * (tab.t0 + tab.t1)))
         h = p.chord0  # з запасом за поверхню
-        for lower in (True, False):  # нижній коротший — по обидва боки середини профілю
+        # нижній коротший — по обидва боки середини профілю; верхній — якщо upper_tabs
+        for lower in tab_sides(project):
             t0, t1 = tab_span(project, wing, tab, lower)
             tf = np.eye(4)
             tf[:3, 0], tf[:3, 1], tf[:3, 2] = _E_X, p.e_s, p.e_n

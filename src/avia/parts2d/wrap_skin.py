@@ -17,7 +17,8 @@
   дві обшивки (але не ближче ``foam.te_glue_width`` до ЗК). На цій ділянці і низ, і верх
   сточуються на клин і клеяться між собою: ЗК гостра, як у профілю (задача 12).
 
-Пази (задача 10): наскрізні, зверху й знизу на лінії кожної проміжної нервюри, під її
+Пази (задача 10): наскрізні, зверху й знизу (``foam.upper_tabs: false`` — лише знизу:
+верх лягає на нервюри без пазів) на лінії кожної проміжної нервюри, під її
 виступи (``foam_ribs.tab_range``): довжина виступу + посадка вздовж контуру, товщина
 нервюри + посадка вздовж розмаху. Положення — на твірних розгортки: частка дуги
 контуру однакова на всіх станціях панелі (той самий профіль), частка вздовж розмаху —
@@ -25,6 +26,10 @@
 
 Пази під виступи стінки лонжерона (задача 11): на лінії лонжерона, уздовж розмаху —
 виступ + посадка, поперек — товщина стінки + посадка.
+
+Запас верху (``foam.skin_te_allowance_upper``): верхня половина продовжена за ЗК на
+стільки мм — свідомо задовга й підрізається під час сточування скосу (лінія скосу — на
+своєму місці).
 
 Права й ліва обшивки — дзеркальні окремі деталі (``…-R``/``…-L``): скотч на одному
 боці листа, тож перевертати вирізану деталь не можна.
@@ -239,7 +244,7 @@ def tab_slots(
         for r, (lo, hi) in (
             (r, side)
             for r in tab_ranges(project, wing, st)
-            for side in ((0, le), (le, len(curve) - 1))
+            for side in _side_ranges(project, le, len(curve) - 1)
         ):  # низ, верх
             rs = side_range(project, r, lower=lo == 0)
             u0, u1 = rs[0] - cl / 2, rs[1] + cl / 2
@@ -292,7 +297,7 @@ def end_notches(
         curve = wrap_curve_2d(st)
         le = N_SIDE - 1
         for r in tab_ranges(project, wing, st):
-            for lo, hi in ((0, le), (le, len(curve) - 1)):  # низ, верх
+            for lo, hi in _side_ranges(project, le, len(curve) - 1):  # низ, верх
                 rs = side_range(project, r, lower=lo == 0)
                 u0, u1 = rs[0] - cl / 2, rs[1] + cl / 2
                 k0, k1 = sorted((_index_at_u(curve, lo, hi, u0), _index_at_u(curve, lo, hi, u1)))
@@ -306,6 +311,25 @@ def end_notches(
                     outer.append(e2k - d2 * 1.0)  # за край — виріз відкритий
                     inner.append(e2k + d2 * s)
                 out.append(Polygon(np.vstack([outer, inner[::-1]])).buffer(0))
+    return out
+
+
+def _side_ranges(project: Project, le: int, last: int) -> list[tuple[int, int]]:
+    """Ділянки контуру з пазами: низ (0…le) завжди, верх (le…last) — якщо
+    ``foam.upper_tabs``."""
+    from .foam_ribs import tab_sides
+
+    return [(0, le) if lower else (le, last) for lower in tab_sides(project)]
+
+
+def _extend_end(edge: np.ndarray, dist: float) -> np.ndarray:
+    """Край розгортки з останньою точкою (ЗК верху), відсунутою далі вздовж останнього
+    відрізка на ``dist`` мм."""
+    if dist <= 0:
+        return edge
+    out = edge.copy()
+    d = out[-1] - out[-2]
+    out[-1] = out[-1] + d / np.linalg.norm(d) * dist
     return out
 
 
@@ -350,7 +374,7 @@ def web_slots(
         curve = wrap_curve_2d(st)
         u = wing.spar_position * st.chord
         le = N_SIDE - 1
-        for lo, hi in ((0, le), (le, len(curve) - 1)):  # низ (коротший), верх
+        for lo, hi in _side_ranges(project, le, len(curve) - 1):  # низ (коротший), верх
             k0, k1 = sorted(
                 (_index_at_u(curve, lo, hi, u - half_w), _index_at_u(curve, lo, hi, u + half_w))
             )
@@ -419,6 +443,9 @@ def build_wrap_skin_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
         le_i = N_SIDE - 1
         a2 = neutral_edge(a2, wrap_curve_2d(sts[0]), depth, le_i)
         b2 = neutral_edge(b2, wrap_curve_2d(sts[-1]), depth, le_i)
+        # запас верху за ЗК — підрізається на скосі
+        allow = project.settings.foam.skin_te_allowance_upper
+        a2, b2 = _extend_end(a2, allow), _extend_end(b2, allow)
 
         poly = Polygon(np.vstack([a2, b2[::-1]])).buffer(0)
         slots = (
@@ -433,7 +460,7 @@ def build_wrap_skin_parts(project: Project, wing: WingGeometry) -> list[Part2D]:
         # лінії скосу: верх — від кінця контуру, низ — від початку (контур: ЗК низ → носок →
         # ЗК верх); на кожному краї панелі — своя довжина (хорда звужується)
         (lo_a, up_a), (lo_b, up_b) = bevel_lengths(project, sts[0]), bevel_lengths(project, sts[-1])
-        bevel = np.vstack([_point_at(a2, up_a), _point_at(b2, up_b)])
+        bevel = np.vstack([_point_at(a2, up_a + allow), _point_at(b2, up_b + allow)])
         bevel_lo = np.vstack([_point_from_start(a2, lo_a), _point_from_start(b2, lo_b)])
 
         # нижня й верхня половини розгортки (до лінії згину і після) — для міток

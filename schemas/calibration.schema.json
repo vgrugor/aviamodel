@@ -108,6 +108,18 @@
           "default": null,
           "description": "Глибина верхньої половини (D<низ>/<верх> — друге число)."
         },
+        "te_allowance_upper": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Запас верху за ЗК, з яким вирізано смужку (+N на смужці), мм; за замовчуванням —\nпоточний foam.skin_te_allowance_upper. Віднімається від delta."
+        },
         "fold_offset": {
           "anyOf": [
             {

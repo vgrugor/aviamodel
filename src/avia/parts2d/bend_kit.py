@@ -12,7 +12,9 @@
 
 Збирання — як у крилі: стінку — у нижні пази смужки, нервюри — у прорізи стінки й нижні
 пази смужки, загнути по носку (скотч — як на обшивці). Верхні пази мають сісти на верхні
-виступи, а кінці біля ЗК — зійтися.
+виступи, а кінці біля ЗК — зійтися; без верхніх виступів (``foam.upper_tabs: false``) верх
+лягає на нервюри, а верхній кінець виходить за нижній на запас
+``foam.skin_te_allowance_upper`` (гравіюється на смужці як +N).
 
 Без лінійок на кінцях: кінці біля ЗК сточуються на скіс під склейку, гравіювання там не
 видно. Два виміри звичайною лінійкою, коли нижні пази сидять на нижніх виступах:
@@ -61,6 +63,9 @@ class BendKit:
     per_mm_upper: float
     """На скільки змінити глибину верху на 1 мм зайвої довжини від лінії згину до верхньої
     ЗК."""
+    te_allowance: float = 0.0
+    """Запас верху за ЗК, з яким вирізано смужку, мм: верхній кінець має вийти за нижній
+    саме на стільки."""
 
     @property
     def label(self) -> str:
@@ -211,7 +216,9 @@ def make_bend_kit(project: Project, wing: WingGeometry) -> BendKit | None:
     _, sy0, _, sy1 = col.bounds
     d_lo, d_up = neutral_depths(project)
     k_lo, k_up = side_per_mm(project, wing, sts[0], d_lo, d_up)
-    text = engrave_safe(f"{sts[0].id} {depth_label(d_lo, d_up)}")
+    allow = project.settings.foam.skin_te_allowance_upper
+    tag = f" +{allow:g}" if allow > 0 else ""
+    text = engrave_safe(f"{sts[0].id} {depth_label(d_lo, d_up)}{tag}")
     tw = text_width(text, MARK_H)
     # підпис уздовж смужки між нижнім пазом першої нервюри й лінією згину, збоку від неї
     # (посередині між нервюрами — паз стінки); поворот на 90° проти год.
@@ -231,4 +238,4 @@ def make_bend_kit(project: Project, wing: WingGeometry) -> BendKit | None:
     )
     ys = [st.y for st in sts]
     web = _web_piece(project, wing, min(ys) - STRIP_MARGIN, max(ys) + STRIP_MARGIN)
-    return BendKit(rib_parts, web, strip_part, sts, d_lo, d_up, k_lo, k_up)
+    return BendKit(rib_parts, web, strip_part, sts, d_lo, d_up, k_lo, k_up, allow)
