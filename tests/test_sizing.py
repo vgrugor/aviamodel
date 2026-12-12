@@ -96,3 +96,21 @@ def test_design_exit_code_on_failed_criteria(example_dir, capsys):
     assert "❌ Спіральна стійкість" in captured.out
     assert "порада:" in captured.out
     assert "не проходить усі критерії" in captured.err
+
+
+def test_polars_change_smoothly_between_re_nodes(example_dir, monkeypatch):
+    """Між вузлами сітки Re — суміш сусідніх поляр, без стрибка на півкроці (інакше на
+    малих Re ітерації маси/швидкості ходили по колу між двома режимами)."""
+    from avia.aero import SectionAero
+    from avia.sizing.assembly import SectionCache
+
+    project = load_project(example_dir / "project.yaml")
+    step = project.settings.sizing.re_step
+    cache = SectionCache(project)
+    # якість помітно росте з Re: cd0 ∝ 1/Re
+    monkeypatch.setattr(cache, "_node", lambda af, re: SectionAero.thin(6.0, 1.0, 0.04 * step / re))
+    lo = 3 * step
+    cds = [float(cache.get(None, lo + f * step).cd_at(0.3)) for f in (0.0, 0.49, 0.51, 1.0)]
+    assert cds[0] == pytest.approx(0.04 / 3)
+    assert cds[3] == pytest.approx(0.01)
+    assert abs(cds[1] - cds[2]) < 0.01 * cds[0]  # на півкроці — без стрибка

@@ -95,16 +95,27 @@ def assemble(
 
 
 class SectionCache:
-    """2D-характеристики профілів за (профіль, Re), Re округлено до ``re_step``."""
+    """2D-характеристики профілів за (профіль, Re): поляри рахуються на сітці Re з кроком
+    ``re_step``, між вузлами — лінійна суміш двох сусідніх. Округлення до вузла давало
+    стрибок поляри на півкроці: на малих Re (~30–40k) якість між вузлами різниться майже
+    вдвічі, і ітерації маси/швидкості ходили по колу між двома режимами."""
 
     def __init__(self, project: Project):
         self.project = project
         self._cache: dict[tuple[int, int], SectionAero] = {}
 
     def get(self, airfoil: Airfoil, re: float) -> SectionAero:
-        a = self.project.settings.aero
         step = self.project.settings.sizing.re_step
-        re_r = max(step, round(re / step) * step)
+        if re <= step:
+            return self._node(airfoil, step)
+        lo = math.floor(re / step) * step
+        w = (re - lo) / step
+        if w < 1e-6:
+            return self._node(airfoil, lo)
+        return SectionAero.blend(self._node(airfoil, lo), self._node(airfoil, lo + step), w)
+
+    def _node(self, airfoil: Airfoil, re_r: float) -> SectionAero:
+        a = self.project.settings.aero
         key = (id(airfoil), int(re_r))
         if key not in self._cache:
             req = PolarRequest(

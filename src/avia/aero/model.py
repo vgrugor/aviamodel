@@ -48,6 +48,27 @@ class SectionAero:
         g = np.array([-cl_max, cl_max])
         return cls(0.0, cl_alpha, cl_max, g, np.full(2, cd0), np.zeros(2))
 
+    @classmethod
+    def blend(cls, a: SectionAero, b: SectionAero, w: float) -> SectionAero:
+        """Лінійна суміш двох перерізів: ``w`` = 0 — ``a``, 1 — ``b`` (поляри сусідніх Re:
+        без стрибка характеристик між кроками сітки Re)."""
+        if w <= 0.0:
+            return a
+        if w >= 1.0:
+            return b
+        cl_max = (1 - w) * a.cl_max + w * b.cl_max
+        g = np.unique(np.concatenate([a.cl, b.cl, [cl_max]]))
+        inside = g[(g >= max(a.cl[0], b.cl[0])) & (g <= cl_max)]
+        g = inside if len(inside) >= 2 else g
+        return cls(
+            (1 - w) * a.alpha0_deg + w * b.alpha0_deg,
+            (1 - w) * a.cl_alpha + w * b.cl_alpha,
+            cl_max,
+            g,
+            (1 - w) * a.cd_at(g) + w * b.cd_at(g),
+            (1 - w) * a.cm_at(g) + w * b.cm_at(g),
+        )
+
     def cd_at(self, cl: Array | float) -> Array:
         return np.interp(cl, self.cl, self.cd)
 

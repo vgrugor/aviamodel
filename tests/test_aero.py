@@ -241,3 +241,14 @@ def test_neutral_point_matches_avl(make, tol, tmp_path: Path):
     r = AnalyticalAero().analyze(ac, Conditions(eta_h=1.0))
     ref = run_avl(ac, tmp_path)
     assert abs(r.x_np - ref["Xnp"]) / r.wing.mac < tol
+
+
+def test_section_blend_is_linear_between_two_polars():
+    a = SectionAero.thin(2 * np.pi, 1.0, 0.02)
+    b = SectionAero.thin(2 * np.pi, 1.2, 0.01)
+    assert SectionAero.blend(a, b, 0.0) is a
+    assert SectionAero.blend(a, b, 1.0) is b
+    m = SectionAero.blend(a, b, 0.25)
+    assert m.cl_max == pytest.approx(1.05)
+    assert float(m.cd_at(0.5)) == pytest.approx(0.0175)
+    assert m.cl[-1] == pytest.approx(1.05)

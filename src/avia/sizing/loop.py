@@ -122,8 +122,8 @@ def converge(
 
     converged = False
     state = None
-    # швидкість для вибору поляр (Re) — з гістерезисом: інакше округлення Re між двома
-    # кроками сітки перемикає поляри туди-сюди і цикл коливається
+    # швидкість для вибору поляр (Re) — з половинним кроком: на малих Re якість різко
+    # зростає з Re, і повний крок перескакує розв'язок (ітерації коливаються навколо нього)
     v_polar = v
     for step in range(s.sizing.max_iterations):
         if step:
@@ -155,7 +155,7 @@ def converge(
             )
         )
 
-        polar_stale = abs(r.v_design - v_polar) / v_polar > 0.05
+        polar_stale = abs(r.v_design - v_polar) / v_polar > 0.01
         done = (
             abs(bal.mass - mass) < s.sizing.mass_tolerance
             and abs(r.v_design - v) / v < 0.01
@@ -165,7 +165,7 @@ def converge(
         )
         mass, v = bal.mass, r.v_design
         if polar_stale:
-            v_polar = v
+            v_polar += 0.5 * (v - v_polar)
         i_w, i_t = r.alpha_design_deg, r.htail_incidence_deg
         ll = LiftingLine(aircraft_aero(asm, sections, v_polar, float(bal.cg[0]), mass).wing)
         spar = check_spar(

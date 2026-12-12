@@ -241,7 +241,7 @@ class SizingSettings(Strict):
     chord_scale: Range
     """Межі масштабу хорд крила."""
     re_step: Positive
-    """Округлення Re для поляр (щоб кеш спрацьовував між ітераціями)."""
+    """Крок сітки Re для поляр; між вузлами — суміш двох сусідніх."""
 
 
 class CriteriaSettings(Strict):
