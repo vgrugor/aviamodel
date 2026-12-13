@@ -185,3 +185,15 @@ def test_no_step_behind_wing_te(example_dir, inc_w):
     assert np.all(edge <= fg.top(xs) + 1e-9)
     assert np.all(np.diff(edge) > -0.5)  # без різких перепадів униз
     assert np.all(np.abs(np.diff(edge)) < 1.0)  # і вгору
+
+
+def test_no_servo_former_when_battery_does_not_fit_before_it(example_dir):
+    comps = example_dir / "components.yaml"
+    data = yaml.safe_load(comps.read_text(encoding="utf-8"))
+    bat = next(c for c in data["components"] if c["kind"] == "battery")
+    bat["size"]["x"] = 240  # довший за відсік між шпангоутами баласту й серво (~227 мм)
+    comps.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+    _, _, fg, _ = setup(example_dir)
+    assert not any(f.kind is FormerKind.servo for f in fg.formers)
+    battery = next(z for z in fg.zones if z.kind == "battery")
+    assert battery.x1 - battery.x0 >= 240  # акумулятор і серво в одному відсіку до ПК крила

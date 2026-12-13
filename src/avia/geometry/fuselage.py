@@ -278,7 +278,11 @@ def build_fuselage(
     ]
     x_servo = -fs.servo_bay_length
     free = spec.free_flight
-    if not free and x_servo > stations[-1][1] + 20:
+    # шпангоут серво — лише якщо між ним і шпангоутом баласту вміщується акумулятор
+    # (і не менше 20 мм): інакше відсік акумулятора виходив коротшим за сам акумулятор
+    bat = project.components.get(spec.components.battery or "")
+    battery_len = bat.size.x if bat and bat.size else 0.0
+    if not free and x_servo - stations[-1][1] - former_t >= max(20.0 - former_t, battery_len):
         stations.append((FormerKind.servo, x_servo))
     stations += [(FormerKind.wing_le, 0.0), (FormerKind.wing_te, chord)]
     # останній шпангоут — де внутрішня ширина ще ≥ мінімуму
