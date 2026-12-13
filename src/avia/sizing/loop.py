@@ -99,6 +99,9 @@ class SizingResult:
 
 # ------------------------------------------------------------ збіжність
 
+ANGLE_TOL_DEG = 0.5
+"""Збіжність кутів установки між ітераціями: точніше ложемент з XPS/бальзи не виставити."""
+
 
 def converge(
     project: Project,
@@ -122,9 +125,12 @@ def converge(
 
     converged = False
     state = None
-    # швидкість для вибору поляр (Re) — з половинним кроком: на малих Re якість різко
-    # зростає з Re, і повний крок перескакує розв'язок (ітерації коливаються навколо нього)
+    # швидкість для вибору поляр (Re) — неповним кроком: на малих Re якість різко зростає з
+    # Re (вища швидкість → краща поляра → повільніший режим), і повний крок перескакує
+    # розв'язок. Щойно різниця змінює знак — крок удвічі менший (як бісекція): інакше на
+    # крутій ділянці поляр ітерації ходили по колу між двома режимами
     v_polar = v
+    relax, last_sign = 0.5, 0.0
     for step in range(s.sizing.max_iterations):
         if step:
             asm = assemble(project, library, i_w, i_t)
@@ -155,17 +161,23 @@ def converge(
             )
         )
 
-        polar_stale = abs(r.v_design - v_polar) / v_polar > 0.01
+        # крок звузився до 1/32 — швидкість для поляр затиснута біля стрибка режиму (два
+        # близькі мінімуми зниження міняються місцями): точнішої узгодженості немає
+        polar_stale = abs(r.v_design - v_polar) / v_polar > 0.01 and relax > 1 / 32
         done = (
             abs(bal.mass - mass) < s.sizing.mass_tolerance
             and abs(r.v_design - v) / v < 0.01
-            and abs(r.alpha_design_deg - i_w) < 0.05
-            and abs(r.htail_incidence_deg - i_t) < 0.05
+            and abs(r.alpha_design_deg - i_w) < ANGLE_TOL_DEG
+            and abs(r.htail_incidence_deg - i_t) < ANGLE_TOL_DEG
             and not polar_stale
         )
         mass, v = bal.mass, r.v_design
         if polar_stale:
-            v_polar += 0.5 * (v - v_polar)
+            sign = math.copysign(1.0, v - v_polar)
+            if last_sign and sign != last_sign:
+                relax *= 0.5
+            last_sign = sign
+            v_polar += relax * (v - v_polar)
         i_w, i_t = r.alpha_design_deg, r.htail_incidence_deg
         ll = LiftingLine(aircraft_aero(asm, sections, v_polar, float(bal.cg[0]), mass).wing)
         spar = check_spar(
@@ -178,8 +190,8 @@ def converge(
     assert state is not None
     if not converged:
         state = replace(state, converged=False)
-    # фінальна збірка з остаточними кутами (деталі ложемента й площадки)
-    asm = assemble(project, library, i_w, i_t)
+    # фінальна збірка з остаточними кутами (деталі ложемента й площадки) — тими, що у звіті
+    asm = assemble(project, library, state.aero.alpha_design_deg, state.aero.htail_incidence_deg)
     return replace(state, assembly=asm, converged=converged)
 
 

@@ -252,3 +252,14 @@ def test_section_blend_is_linear_between_two_polars():
     assert m.cl_max == pytest.approx(1.05)
     assert float(m.cd_at(0.5)) == pytest.approx(0.0175)
     assert m.cl[-1] == pytest.approx(1.05)
+
+
+def test_design_cl_minimum_is_refined_between_grid_points():
+    from avia.aero.analytical import _refine_min
+
+    x = np.arange(0.1, 1.0, 0.01)
+    assert _refine_min(x, (x - 0.613) ** 2) == pytest.approx(0.613, abs=1e-9)
+    # пологий злам: обидва сусідні вузли майже рівні — вершина між ними, а не стрибок
+    y = np.abs(x - 0.615)
+    assert 0.61 <= _refine_min(x, y) <= 0.62
+    assert _refine_min(x, x) == pytest.approx(0.1)  # мінімум на краю — сам вузол

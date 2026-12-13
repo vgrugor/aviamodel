@@ -8,7 +8,8 @@
   (з урахуванням η і скосу); фюзеляж не враховано (буде в задачі 09);
 - балансування: на заданому CL моменти відносно ЦТ дорівнюють нулю; фюзеляж
   орієнтовано по потоку на розрахунковому режимі (кут установки крила = α крила);
-- розрахунковий режим: мінімум швидкості зниження CD/CL^1.5 при CL ≤ cl_margin·CLmax;
+- розрахунковий режим: мінімум швидкості зниження CD/CL^1.5 при CL ≤ cl_margin·CLmax
+  (уточнений між вузлами сітки CL параболою);
 - спіральна стійкість (Drela): B = (l_v / b)·(Γ / CL), Γ у градусах.
 """
 
@@ -23,6 +24,21 @@ from .planform import at, planform
 G = 9.80665
 MU_AIR = 1.81e-5
 """Динамічна в'язкість повітря при 15 °C, Па·с."""
+
+
+def _refine_min(x: np.ndarray, y: np.ndarray) -> float:
+    """Мінімум y(x) між вузлами рівномірної сітки: вершина параболи через найменший вузол і
+    двох сусідів. Біля пологого мінімуму сусідні вузли майже рівні, і вибір самого вузла
+    перемикався від дрібних змін маси — ітерації ходили по колу між двома режимами."""
+    i = int(np.argmin(y))
+    if i == 0 or i == len(x) - 1:
+        return float(x[i])
+    h = float(x[1] - x[0])
+    a, b, c = float(y[i - 1]), float(y[i]), float(y[i + 1])
+    curv = a - 2 * b + c
+    if curv <= 0:
+        return float(x[i])
+    return float(x[i] + np.clip(0.5 * h * (a - c) / curv, -h, h))
 
 
 def tail_downwash_gradient(ll_wing: LiftingLine, tail: LiftingSurface, n: int = 40) -> float:
@@ -90,8 +106,8 @@ class AnalyticalAero:
         cls = np.arange(0.1, conditions.cl_margin * cl_max_w, 0.01)
         if len(cls) == 0:
             raise ValueError("CLmax крила замалий для пошуку розрахункового режиму")
-        sink_index = [cd_total(c)[0] / c**1.5 for c in cls]
-        cl_d = float(cls[int(np.argmin(sink_index))])
+        sink_index = np.array([cd_total(c)[0] / c**1.5 for c in cls])
+        cl_d = _refine_min(cls, sink_index)
         cd_d, alpha_d, cl_t_d = cd_total(cl_d)
 
         # кути установки: фюзеляж по потоку на розрахунковому режимі
