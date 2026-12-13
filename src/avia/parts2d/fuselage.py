@@ -79,6 +79,7 @@ def build_fuselage_parts(project: Project, fg: FuselageGeometry) -> list[Part2D]
         return out
 
     parts: list[Part2D] = []
+    side_zones, bottom_zones = _joint_zones(project, fg, former_m, side_m)
 
     side = side_poly.difference(unary_union(holes(side_m, fg.x_end)))
     parts.append(
@@ -91,6 +92,7 @@ def build_fuselage_parts(project: Project, fg: FuselageGeometry) -> list[Part2D]
             quantity=2,
             # борти з піни обклеюються скотчем ззовні — ліва й права дзеркальні
             mirrored_pair=side_m.kind is MaterialKind.foam,
+            cut_zones=side_zones,
         )
     )
 
@@ -114,7 +116,13 @@ def build_fuselage_parts(project: Project, fg: FuselageGeometry) -> list[Part2D]
         parts.append(_former(project, fg, i, former_m, text_h))
 
     def plan_plate(
-        pid: str, m: SheetMaterial, x0: float, x1: float, s_of, width_off: float
+        pid: str,
+        m: SheetMaterial,
+        x0: float,
+        x1: float,
+        s_of,
+        width_off: float,
+        cut_zones: tuple[tuple[float, float], ...] = (),
     ) -> Part2D:
         xs = x[(x >= x0) & (x <= x1)]
         xs = np.unique(np.concatenate([[x0], xs, [x1]]))
@@ -128,11 +136,18 @@ def build_fuselage_parts(project: Project, fg: FuselageGeometry) -> list[Part2D]
             )
         ).buffer(0)
         return Part2D(
-            pid, m.id, poly, fit_label(pid, poly, text_h, prefer="center"), _grain(m, along_x=False)
+            pid,
+            m.id,
+            poly,
+            fit_label(pid, poly, text_h, prefer="center"),
+            _grain(m, along_x=False),
+            cut_zones=cut_zones,
         )
 
     # днище — на всю ширину під бортами
-    parts.append(plan_plate("F-BOTTOM", bottom_m, fg.x_nose, fg.x_end, fg.s_bottom, 0.0))
+    parts.append(
+        plan_plate("F-BOTTOM", bottom_m, fg.x_nose, fg.x_end, fg.s_bottom, 0.0, bottom_zones)
+    )
     # палуба позаду крила до стабілізатора і люк перед крилом — на всю ширину зверху бортів
     if fg.stab_x0 > fg.wing_chord + 10:
         parts.append(plan_plate("F-DECK", deck_m, fg.wing_chord, fg.stab_x0, fg.s_top, 0.0))
@@ -141,6 +156,49 @@ def build_fuselage_parts(project: Project, fg: FuselageGeometry) -> list[Part2D]
     if loc is not None:
         parts.append(loc)
     return parts
+
+
+def _joint_zones(
+    project: Project, fg: FuselageGeometry, former_m: SheetMaterial, side_m: SheetMaterial
+) -> tuple[tuple[tuple[float, float], ...], tuple[tuple[float, float], ...]]:
+    """Де різати борт і днище, якщо вони довші за лист (X — у системі деталі).
+
+    Борт — під дублером, з перекриттям ``joint_doubler_overlap`` з обох боків і не ближче
+    ``2·min_web`` до пазів шпангоутів та отворів паличок. Днище — під шпангоутом (стик
+    підпирає його торець) і не ближче ``joint_stagger`` до зони стиків бортів."""
+    fs = project.settings.fuselage
+    min_web = project.settings.parts.min_web
+    cl = side_m.laser.fit_clearance
+    lap = fs.joint_doubler_overlap
+    x0, x1 = fg.x_nose + lap, fg.doubler_x_end - lap
+    keep_out = [
+        (fr.x, 0.5 * (former_m.thickness.measured + cl) + 2 * min_web) for fr in fg.formers
+    ] + [(xx, 0.5 * (fs.dowel_diameter + cl) + 2 * min_web) for xx, _ in fg.dowels]
+    side_x: list[tuple[float, float]] = [(x0, x1)] if x1 > x0 else []
+    for c, r in keep_out:
+        side_x = [
+            seg
+            for a, b in side_x
+            for seg in ((a, min(b, c - r)), (max(a, c + r), b))
+            if seg[1] > seg[0]
+        ]
+    side = tuple((float(fg.s(a)), float(fg.s(b))) for a, b in side_x)
+
+    def far(x: float) -> bool:
+        return all(x < a - fs.joint_stagger or x > b + fs.joint_stagger for a, b in side_x)
+
+    under_former = [fr.x for fr in fg.formers if far(fr.x)]
+    if under_former:
+        bottom_x = [(x, x) for x in under_former]
+    else:
+        edges = [fg.x_nose, *(v for a, b in side_x for v in (a, b)), fg.x_end]
+        bottom_x = [
+            (a + fs.joint_stagger, b - fs.joint_stagger)
+            for a, b in zip(edges[::2], edges[1::2], strict=True)
+            if b - a > 2 * fs.joint_stagger
+        ]
+    bottom = tuple((float(fg.s_bottom(a)), float(fg.s_bottom(b))) for a, b in bottom_x)
+    return side, bottom
 
 
 LOCATOR_ID = "W-LOC"

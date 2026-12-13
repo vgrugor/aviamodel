@@ -430,6 +430,18 @@
           "description": "Зазор фіксатора крила до шпангоутів і бортів з кожного боку, мм.",
           "minimum": 0,
           "type": "number"
+        },
+        "joint_doubler_overlap": {
+          "default": 20,
+          "description": "Борт, довший за лист, ріжеться під дублером: дублер перекриває стик щонайменше на\nстільки з кожного боку, мм.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "joint_stagger": {
+          "default": 40,
+          "description": "Стик днища — не ближче за стільки від зони стиків бортів, щоб стики не лягли в\nодин переріз, мм.",
+          "exclusiveMinimum": 0,
+          "type": "number"
         }
       },
       "type": "object"

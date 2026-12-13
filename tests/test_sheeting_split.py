@@ -1,4 +1,5 @@
 import math
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -158,3 +159,42 @@ def test_cross_grain_bottom_split_into_strips(proj):
     assert sum(p.outline.area for p in pieces) == pytest.approx(bottom.outline.area, rel=1e-6)
     assert all(fits(proj, p, m) for p in pieces)
     assert all(p.grain_deg == 90.0 for p in pieces)
+
+
+def test_cut_goes_into_preferred_zone(proj):
+    m = proj.materials["balsa-3"]
+    part = Part2D("P", "balsa-3", box(0, 0, 1100, 40), cut_zones=((520.0, 530.0),))
+    a, b = split_for_sheet(part, m, proj.spec.laser.bed, 3, 3)
+    assert a.outline.bounds[2] == pytest.approx(530)  # точка зони, найближча до середини
+    assert all(fits(proj, p, m) for p in (a, b))
+    # зона, у якій частини не вмістяться в лист, ігнорується — рівний поділ
+    part = Part2D("P", "balsa-3", box(0, 0, 1100, 40), cut_zones=((100.0, 120.0),))
+    a, _ = split_for_sheet(part, m, proj.spec.laser.bed, 3, 3)
+    assert a.outline.bounds[2] == pytest.approx(550)
+
+
+def test_fuselage_side_joint_under_doubler_and_bottom_staggered(tmp_path):
+    # foam800 на полі лазера 400×400: борт 555 мм ріжеться на дві частини
+    src = Path(__file__).parents[1] / "examples" / "foam800"
+    shutil.copytree(src, tmp_path / "m", ignore=shutil.ignore_patterns("out"))
+    p = tmp_path / "m" / "project.yaml"
+    data = yaml.safe_load(p.read_text(encoding="utf-8"))
+    data["laser"]["bed"] = {"x": 400, "y": 400}
+    p.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+    proj = load_project(p)
+    af = AirfoilLibrary.for_project(proj).get(proj.spec.wing.root_airfoil)
+    fg = build_fuselage(proj, af)
+    parts = {q.id: q for q in build_fuselage_parts(proj, fg)}
+    fs = proj.settings.fuselage
+
+    def cut_of(pid):
+        q = parts[pid]
+        pieces = split_for_sheet(q, proj.materials[q.material], proj.spec.laser.bed, 3, 3)
+        assert len(pieces) == 2
+        return pieces[0].outline.bounds[2]
+
+    side, bottom = cut_of("F-SIDE"), cut_of("F-BOTTOM")
+    lap = fs.joint_doubler_overlap
+    assert fg.s(fg.x_nose) + lap - 1e-6 <= side <= fg.s(fg.doubler_x_end) - lap + 1e-6
+    assert abs(bottom - side) >= fs.joint_stagger
+    assert any(abs(fg.s_bottom(fr.x) - bottom) < 1e-6 for fr in fg.formers)  # під шпангоутом

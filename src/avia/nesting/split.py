@@ -9,6 +9,9 @@
 - фанера, поперечний розріз — «пазл»: шипи з круглою головкою, що замикають стик;
 - бальза й поздовжні розрізи — встик; на обох частинах гравіюється мітка стику
   (``J1``, ``J2``…), щоб склеїти правильні краї.
+
+Деталь може підказати, де її краще різати (``Part2D.cut_zones``): наприклад, борт
+фюзеляжу — під дублером, щоб стик був перекритий.
 """
 
 from __future__ import annotations
@@ -69,6 +72,41 @@ def _mark(text: str, piece: Polygon, x: float, y: float, side: float) -> list[np
     return strokes if all(inner.contains(LineString(s)) for s in strokes) else []
 
 
+def _zones_after_rotation(
+    zones: tuple[tuple[float, float], ...], rot: float
+) -> list[tuple[float, float]]:
+    """Зони розрізу (проміжки X деталі) після повороту під волокна: при 0° — як є, при 180° —
+    дзеркально; при іншому куті поперечний розріз уже не X = const, тож зони не діють."""
+    r = rot % 360
+    if math.isclose(r, 0, abs_tol=1e-6) or math.isclose(r, 360, abs_tol=1e-6):
+        return list(zones)
+    if math.isclose(r, 180, abs_tol=1e-6):
+        return [(-b, -a) for a, b in zones]
+    return []
+
+
+def _cut_positions(
+    minx: float, maxx: float, n: int, w: float, zones: list[tuple[float, float]]
+) -> list[float]:
+    """n − 1 поперечних розрізів, кожна частина ≤ w. Без зон — рівні частини; із зонами
+    кожен розріз — найближча до рівного поділу точка зони, де решта ще вміщується."""
+    cuts: list[float] = []
+    prev = minx
+    for k in range(1, n):
+        lo, hi = max(prev, maxx - (n - k) * w), prev + w
+        target = min(max(minx + k * (maxx - minx) / n, lo), hi)
+        best = None
+        for a, b in zones:
+            a2, b2 = max(a, lo), min(b, hi)
+            if a2 <= b2:
+                c = min(max(target, a2), b2)
+                if best is None or abs(c - target) < abs(best - target):
+                    best = c
+        prev = target if best is None else best
+        cuts.append(prev)
+    return cuts
+
+
 def split_for_sheet(
     part: Part2D,
     material: SheetMaterial,
@@ -92,7 +130,7 @@ def split_for_sheet(
     allow = PUZZLE_HEAD + 1.0 if puzzle else 0.0
     nx = max(1, math.ceil(L / (W - allow)))
     ny = max(1, math.ceil(Wd / H))
-    xs = [minx + k * L / nx for k in range(1, nx)]
+    xs = _cut_positions(minx, maxx, nx, W - allow, _zones_after_rotation(part.cut_zones, rot))
     ys = [miny + k * Wd / ny for k in range(1, ny)]
 
     outline = rp.outline
