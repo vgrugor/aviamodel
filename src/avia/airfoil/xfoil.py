@@ -13,7 +13,7 @@ import os
 import shutil
 import subprocess
 import tempfile
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -27,6 +27,15 @@ CACHE_VERSION = 1
 
 class XfoilError(RuntimeError):
     pass
+
+
+class XfoilTimeout(XfoilError):
+    """XFOIL не завершився за відведений час (зазвичай зациклився на одному Re)."""
+
+
+RETRY_RE_FACTORS = (1.01, 0.99, 1.02, 0.98)
+"""Якщо XFOIL зависає на певному Re, сусіднє Re (±1–2 %) зазвичай рахується за секунди:
+зависання — особливість числового розв'язку саме на цьому Re, а не профілю."""
 
 
 class XfoilNotFound(XfoilError):
@@ -94,13 +103,30 @@ def compute_polar(
     xfoil: Path | None = None,
     timeout: float = 120.0,
 ) -> Polar:
-    """Поляра з кешу або з XFOIL. Точки, що не збіглися, просто відсутні."""
+    """Поляра з кешу або з XFOIL. Точки, що не збіглися, просто відсутні.
+
+    Якщо XFOIL зависає, рахує на Re, зсунутому на ±1–2 % (``RETRY_RE_FACTORS``), і кешує
+    результат під початковим Re, щоб наступні запуски не чекали знову."""
     cache = (cache_dir or default_cache_dir()) / "polars"
     path = cache / f"{cache_key(airfoil, req)}.json"
     if path.is_file():
         return Polar.from_dict(json.loads(path.read_text(encoding="utf-8")))
 
-    polar = run_xfoil(airfoil, req, xfoil or find_xfoil(), timeout)
+    exe = xfoil or find_xfoil()
+    try:
+        polar = run_xfoil(airfoil, req, exe, timeout)
+    except XfoilTimeout as first:
+        for f in RETRY_RE_FACTORS:
+            try:
+                polar = run_xfoil(airfoil, replace(req, re=req.re * f), exe, timeout)
+                break
+            except XfoilTimeout:
+                continue
+        else:
+            raise XfoilTimeout(
+                f"{first} — і на Re ±1–2 % від {req.re:g} теж; збільшіть aero.xfoil_timeout "
+                "або змініть sizing.re_step"
+            ) from first
     cache.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(polar.to_dict()), encoding="utf-8")
@@ -158,7 +184,9 @@ def run_xfoil(airfoil: Airfoil, req: PolarRequest, exe: Path, timeout: float = 1
                 timeout=timeout,
             )
         except subprocess.TimeoutExpired as e:
-            raise XfoilError(f"XFOIL не завершився за {timeout:g} с ({airfoil.name})") from e
+            raise XfoilTimeout(
+                f"XFOIL не завершився за {timeout:g} с ({airfoil.name}, Re={req.re:g})"
+            ) from e
         except OSError as e:
             raise XfoilError(f"не вдалося запустити XFOIL ({exe}): {e}") from e
         if not polar_file.is_file():

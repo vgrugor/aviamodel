@@ -5,7 +5,7 @@ from .io import parse_dat, read_dat
 from .library import AirfoilLibrary, check_project_airfoils
 from .naca import naca4
 from .polar import Polar
-from .xfoil import PolarRequest, XfoilError, XfoilNotFound, compute_polar
+from .xfoil import PolarRequest, XfoilError, XfoilNotFound, XfoilTimeout, compute_polar
 
 __all__ = [
     "STATIONS",
@@ -20,6 +20,7 @@ __all__ = [
     "PolarRequest",
     "XfoilError",
     "XfoilNotFound",
+    "XfoilTimeout",
     "compute_polar",
     "parse_dat",
     "read_dat",

@@ -94,6 +94,27 @@ def test_compute_uses_cache(tmp_path: Path, fake_xfoil: Path):
     assert runs(tmp_path) == 2
 
 
+def test_hang_retries_nearby_re_and_caches_under_original(
+    tmp_path: Path, fake_xfoil: Path, monkeypatch
+):
+    monkeypatch.setenv("FAKE_XFOIL_HANG_RE", "100000,101000")
+    af, c = LIB.get("sd7037"), tmp_path / "c"
+    compute_polar(af, REQ, cache_dir=c, xfoil=fake_xfoil, timeout=2)
+    log = (tmp_path / "xfoil.log").read_text(encoding="utf-8")
+    assert "VISC 99000" in log  # 100k і 101k зависли, 99k порахувалось
+    assert list(c.rglob("*.json")) == [c / "polars" / f"{cache_key(af, REQ)}.json"]
+    n = runs(tmp_path)
+    compute_polar(af, REQ, cache_dir=c, xfoil=fake_xfoil, timeout=2)
+    assert runs(tmp_path) == n  # удруге — з кешу, без очікування
+
+
+def test_hang_everywhere_is_error(tmp_path: Path, fake_xfoil: Path, monkeypatch):
+    monkeypatch.setenv("FAKE_XFOIL_HANG_RE", "100000,101000,99000,102000,98000")
+    with pytest.raises(XfoilError, match="±1–2 %"):
+        compute_polar(LIB.get("sd7037"), REQ, cache_dir=tmp_path / "c", xfoil=fake_xfoil, timeout=1)
+    assert not list((tmp_path / "c").rglob("*.json"))
+
+
 def test_cache_key_depends_on_geometry_and_params():
     a, b = LIB.get("ag35"), LIB.get("ag36")
     assert cache_key(a, REQ) != cache_key(b, REQ)
