@@ -28,11 +28,12 @@ def test_foam800_parts_and_report(foam_dir):
     page = html.unescape((out / "report.html").read_text(encoding="utf-8"))
     assert "Крило з XPS (foam_wrap)" in page
     assert "наближена оцінка" in page
+    assert "Фюзеляж з XPS" in page and "F-SIDE…-R — <b>правий</b>" in page
 
     with (out / "bom.csv").open(encoding="utf-8") as f:
         placed = {row[1] for row in csv.reader(f) if row and row[0] == "деталі"}
     # обгортальні обшивки й борти — дзеркальні пари (скотч з одного боку листа)
-    for pid in ("W1-SKIN-R", "W1-SKIN-L", "W2-SKIN-R", "W2-SKIN-L", "F-SIDE", "F-SIDE-L"):
+    for pid in ("W1-SKIN-R", "W1-SKIN-L", "W2-SKIN-R", "W2-SKIN-L", "F-SIDE-R", "F-SIDE-L"):
         assert pid in placed, pid
     assert any("-WEB-" in p for p in placed)
     assert "W-KEY0" in placed  # ключ стику (modular-wing)
@@ -83,7 +84,7 @@ def test_free800_parts_and_report(free_dir, capsys):
     with (out / "bom.csv").open(encoding="utf-8") as f:
         rows = list(csv.reader(f))
     placed = {r[1] for r in rows if r and r[0] == "деталі"}
-    assert {"T-STAB", "T-FIN", "W1-SKIN-R", "F-SIDE.1", "F-SIDE.1-L"} <= placed
+    assert {"T-STAB", "T-FIN", "W1-SKIN-R", "F-SIDE.1-R", "F-SIDE.1-L"} <= placed
     assert not any(p.startswith(("T-ELEV", "T-RUDDER", "T-HORN", "F-SERVO")) for p in placed)
     assert not [r for r in rows if r and r[0] in ("компоненти", "заготовки")]
 

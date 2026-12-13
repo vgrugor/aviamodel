@@ -117,7 +117,10 @@ def nest(project: Project, parts: list[Part2D], group: str = "") -> list[Sheet]:
         prepared: dict[int, tuple[Part2D, tuple[float, float, float, float]]] = {}
         rid = 0
         for part in by_material[mid]:
-            base = part.transformed(rotate_deg=grain_rotation(part, m))
+            # дзеркальна пара: обидві копії з явним боком (…-R / …-L)
+            base = (part.right() if part.mirrored_pair else part).transformed(
+                rotate_deg=grain_rotation(part, m)
+            )
             bounds = base.cut_outline(m.laser.kerf).bounds
             bw = bounds[2] - bounds[0] + ns.part_spacing
             bh = bounds[3] - bounds[1] + ns.part_spacing

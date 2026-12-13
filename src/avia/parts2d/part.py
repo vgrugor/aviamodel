@@ -76,6 +76,21 @@ class Part2D:
             self.mirrored_pair,
         )
 
+    def right(self) -> Part2D:
+        """Права копія дзеркальної пари з написом ``…-R`` — щоб її не сплутати з ``…-L``.
+        Як і в ``mirrored``, інше гравіювання не переноситься: на кожній частині лише назва."""
+        from .label import fit_label
+
+        return Part2D(
+            self.id + "-R",
+            self.material,
+            self.outline,
+            fit_label(self.id + "-R", self.outline, 3.0),
+            self.grain_deg,
+            self.warnings,
+            self.quantity,
+        )
+
     def mirrored(self) -> Part2D:
         """Дзеркальна копія (x → −x) з новим написом ``…-L`` (дзеркальний текст не читається)."""
         from .label import fit_label

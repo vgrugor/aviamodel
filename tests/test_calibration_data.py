@@ -40,7 +40,7 @@ def run(tmp_path, calibration=None):
 
 
 def _base(pid: str) -> str:
-    pid = pid.removesuffix("-L") if pid.endswith("-L") and "." in pid else pid
+    pid = pid.removesuffix("-L").removesuffix("-R") if "." in pid else pid
     return pid.split(".")[0]
 
 
